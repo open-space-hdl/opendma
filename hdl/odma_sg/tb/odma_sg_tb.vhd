@@ -281,6 +281,9 @@ begin
         variable App_v     : App_t;
         variable Sum_v     : natural;
         variable SofX_v    : std_logic;
+        variable Bytes_v   : natural;
+        variable SofR_v    : std_logic;
+        variable EofR_v    : std_logic;
 
         -- Random test: descriptors prepared and checked, packets, expected status words
         type Status_a is array (0 to Total_c - 1) of Word_t;
@@ -2011,37 +2014,54 @@ begin
                 log(ID_LOG_HDR, "TC-SG-23 the receive length of APP4 against the bytes of the packet");
 
                 -- Cases: 0 one buffer, length equal; 1 two buffers, equal; 2 one less; 3 one more; 4 zero; 5 two full
-                -- buffers above 2**LengthWidth_g - 1 with the length modulo 2**LengthWidth_g
-                for c in 0 to 5 loop
+                -- buffers above 2**LengthWidth_g - 1 with the length modulo 2**LengthWidth_g; 6 three full buffers, whose
+                -- sum is above 2**(LengthWidth_g + 1) - 1 and saturates the count of the engine, the length modulo
+                -- 2**LengthWidth_g; 7 two buffers, equal, the status packet offered from the start and the results 500
+                -- clock cycles after their commands (interpretation I20)
+                for c in 0 to 7 loop
                     resetAll;
                     chain(S2mm_c, 3);
                     N_v := minimum(200, 2 ** LengthWidth_g - 1);
-                    if c = 5 then
-                        D_v(S2mm_c)(0).Len := 2 ** LengthWidth_g - 1;
-                        D_v(S2mm_c)(1).Len := 2 ** LengthWidth_g - 1;
-                        writeDesc(S2mm_c, 0, true);
-                        writeDesc(S2mm_c, 1, true);
-                    elsif c = 1 then
+
+                    -- The descriptor with RXEOF: D0 (cases 0, 2 to 4), D1 (cases 1, 5, 7) or D2 (case 6)
+                    case c is
+                        when 1 | 5 | 7 => K_v := 1;
+                        when 6 => K_v := 2;
+                        when others => K_v := 0;
+                    end case;
+
+                    if c = 5 or c = 6 then
+
+                        for d in 0 to K_v loop
+                            D_v(S2mm_c)(d).Len := 2 ** LengthWidth_g - 1;
+                            writeDesc(S2mm_c, d, true);
+                        end loop;
+
+                    elsif c = 1 or c = 7 then
                         -- A packet of two buffers within the length width
                         D_v(S2mm_c)(0).Len := minimum(100, 2 ** LengthWidth_g - 1);
                         D_v(S2mm_c)(1).Len := minimum(80, 2 ** LengthWidth_g - 1);
                         writeDesc(S2mm_c, 0, true);
                         writeDesc(S2mm_c, 1, true);
                     end if;
-                    -- The packet: D0 alone (cases 0, 2 to 4) or D0 and D1
-                    if c = 1 or c = 5 then
-                        Cfg(S2mm_c).Results(CmdBase_v(S2mm_c) + 0) <= (true, D_v(S2mm_c)(0).Len, '1', '0', ErrNone_c);
-                        Sum_v                                      := D_v(S2mm_c)(0).Len;
-                        K_v                                        := minimum(N_v, D_v(S2mm_c)(1).Len) when c = 1 else D_v(S2mm_c)(1).Len;
-                        Cfg(S2mm_c).Results(CmdBase_v(S2mm_c) + 1) <= (true, K_v, '0', '1', ErrNone_c);
-                        Sum_v                                      := Sum_v + K_v;
-                        K_v                                        := 1;
-                    else
-                        K_v                                        := minimum(N_v, D_v(S2mm_c)(0).Len);
-                        Cfg(S2mm_c).Results(CmdBase_v(S2mm_c) + 0) <= (true, K_v, '1', '1', ErrNone_c);
-                        Sum_v                                      := K_v;
-                        K_v                                        := 0;
+                    if c = 7 then
+                        Cfg(S2mm_c).ResDelay <= 500;
                     end if;
+                    -- The results of the packet: the buffers before the last full, the last up to N_v bytes (cases 0 to
+                    -- 4 and 7) or full (cases 5 and 6)
+                    Sum_v := 0;
+
+                    for d in 0 to K_v loop
+                        Bytes_v := D_v(S2mm_c)(d).Len;
+                        if d = K_v and c /= 5 and c /= 6 then
+                            Bytes_v := minimum(N_v, Bytes_v);
+                        end if;
+                        SofR_v                                     := '1' when d = 0 else '0';
+                        EofR_v                                     := '1' when d = K_v else '0';
+                        Cfg(S2mm_c).Results(CmdBase_v(S2mm_c) + d) <= (true, Bytes_v, SofR_v, EofR_v, ErrNone_c);
+                        Sum_v                                      := Sum_v + Bytes_v;
+                    end loop;
+
                     -- APP4: the length in the low bits, ones above (not compared)
                     App_v                                 := stsOf(c);
                     App_v(159 downto 128 + LengthWidth_g) := (others => '1');
@@ -2054,7 +2074,7 @@ begin
                         when others => N_v := Sum_v;
                     end case;
 
-                    Ok_v  := c <= 1;
+                    Ok_v  := c <= 1 or c = 7;
                     App_v := withLen(App_v, N_v);
 
                     Sts.Count   <= 1;
@@ -2063,12 +2083,19 @@ begin
                     -- The tail at the descriptor with RXEOF: no further descriptor
                     start(S2mm_c, descAddr(S2mm_c, 0));
                     tail(S2mm_c, descAddr(S2mm_c, K_v));
+                    if c = 7 then
+                        -- The status packet waits until the result of the descriptor with RXEOF
+                        cycles(400);
+                        check_value(Obs.StsCount - StsBase_v, 0, ERROR, "no status packet taken before the results");
+                        check_value(Obs.BCount - BBase_v, 0, ERROR, "no status write before the results");
+                    end if;
                     -- Without UseRxLength_g every case completes
                     Ok_v := Ok_v or not UseRxLength_g;
                     if Ok_v then
                         waitIdle(S2mm_c, "case " & to_string(c));
                         check_value(Obs.ErrCount(S2mm_c) - ErrBase_v(S2mm_c), 0, ERROR, "no error, case " & to_string(c));
-                        Exp_v := statusExp(S2mm_c, Sum_v - (D_v(S2mm_c)(0).Len * K_v), SofX_v, '1', ErrNone_c);
+                        check_value(Obs.StsCount - StsBase_v, 1, ERROR, "one status packet taken, case " & to_string(c));
+                        Exp_v := statusExp(S2mm_c, Bytes_v, SofX_v, '1', ErrNone_c);
                     else
                         waitErrs(S2mm_c, 1, "case " & to_string(c));
                         check_value(Obs.Errs(S2mm_c)(ErrBase_v(S2mm_c)).Xfer, ErrInt_c, ERROR,
@@ -2077,7 +2104,7 @@ begin
                                     "no engine error, case " & to_string(c));
                         -- The error follows the status write of the descriptor with RXEOF
                         check_value(Obs.BCount - BBase_v, 1 + K_v, ERROR, "status writes before the error");
-                        Exp_v           := statusExp(S2mm_c, Sum_v - (D_v(S2mm_c)(0).Len * K_v), SofX_v, '1', ErrNone_c);
+                        Exp_v           := statusExp(S2mm_c, Bytes_v, SofX_v, '1', ErrNone_c);
                         Exp_v(28)       := '1';
                         Exp_v(31)       := '0';
                         Reg(S2mm_c).Run <= '0';

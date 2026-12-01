@@ -370,7 +370,7 @@ With `Status_g` (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) the cha
 
 The port is ready while the converter can take a word. The converter holds a complete status packet in its output
 register and collects the words of the next one, so with the status buffer full the port takes up to two more
-status packets (six in all) and then waits until an entry leaves the buffer.
+status packets (six in all, S2-SS-01 asks for at least four) and then waits until an entry leaves the buffer.
 
 ### 9.3 Pairing with the packets of the S2MM stream
 

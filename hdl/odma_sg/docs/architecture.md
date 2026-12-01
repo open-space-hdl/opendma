@@ -311,3 +311,65 @@ The engine is integrated with three neighbouring modules:
 - `odma_core`: with `IncludeSg_g` the engine between the register interface and the channels, the descriptor port
   `M_AxiSg_*`, `Stopped` of each channel combined with `Stopped` of its engine, the indices 6 to 9 in the ECC index
   map.
+
+## 12. Phase c: user application fields
+
+### 12.1 Ports and generics
+
+With `App_g` (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) the engine handles APP0 to APP4 of the
+descriptors (specification section 3.9); `UseRxLength_g` adds the check of the receive length. Without `App_g` the
+engine is the one of sections 2 to 11, and the ports below keep idle values.
+
+| Port | Width | Direction | Description |
+| --- | --- | --- | --- |
+| `Mm2sCmd_App` | 160 | out | APP0 (bits 31 to 0) to APP4 (bits 159 to 128) of the MM2S descriptor of the command |
+| `S2mmSts_Valid`, `S2mmSts_Ready` | 1 | in, out | The status packet of the next packet, offered by `odma_s2mm` (S2-3) |
+| `S2mmSts_App` | 160 | in | APP0 to APP4 of that status packet, in the same order |
+
+### 12.2 Fetch and command (MM2S)
+
+The MM2S engine requests fetches of 13 words (offsets 0x00 to 0x30) and takes words 8 to 12 into the register
+`AppWord` as APP0 to APP4. The entry of the descriptor buffer (section 6) gets the field `App` (160 bits) above
+`Keyhole`, and `Cmd_App` is that field of the head entry. Every MM2S command carries the APP words of its
+descriptor; `odma_mm2s` uses them only for a command with the start of packet (SG-AP-01). The S2MM engine fetches 8
+words as before: the APP words of an S2MM descriptor are written, never read.
+
+The descriptor buffer of MM2S grows from 76 to 236 bits at 32 address bits and 14 length bits. A fetch of 13 words
+takes five clock cycles more than one of 8 words.
+
+### 12.3 Status update (S2MM)
+
+The update part has the additional state `Claim_s` between the result and the request of the status write:
+
+| Result taken into the `Update` stage | Next state | APP words of the write (register `UpdApp`) |
+| --- | --- | --- |
+| End of packet (`Res_Eof` = '1') | `Claim_s` | The status packet taken in `Claim_s` |
+| Any other | `Request_s` | 0 (\[PG021\] Table 39) |
+
+In `Claim_s` the engine raises `Sts_Ready` (not during a drain). At the handshake it takes `Sts_App` into `UpdApp`,
+checks the receive length (section 12.4) and requests the status write. A drain in `Claim_s` returns to `Idle_s`
+without a status write and without taking a status packet (SG-AP-03, SG-HA-02). `Claim_s` counts as an outstanding
+status update: `Idle`, `Halted` and `Stopped` (sections 4.6 to 4.7 and 8) wait for it like for a status write, so a
+halt completes only after the status of the descriptor with `RXEOF` is written (interpretation SGI-16).
+
+The status write of an S2MM descriptor is one burst of six words at offset 0x1C: the status word and `UpdApp` from
+APP0 upwards (SG-AP-02). MM2S status writes stay one word.
+
+### 12.4 Receive length
+
+The register `PktSum` (`LengthWidth_g` + 1 bits) holds the bytes of the packet so far: at every result taken into the
+`Update` stage it becomes `Res_Bytes` when `Res_Sof` = '1' and `PktSum` + `Res_Bytes` otherwise, saturating at its
+largest value, so that a sum above 2**`LengthWidth_g` - 1 never equals the receive length. With `UseRxLength_g`
+`Claim_s` compares bits `LengthWidth_g` - 1 to 0 of APP4 with `PktSum`. When they differ the status word gets
+`DMAIntErr` (bit 28) and loses `Cmplt` (bit 31), the transfer error of the stage becomes `ErrInt_c`, and `ErrStop`
+and `ErrPtr` are set as for a result with an error (section 4.5): the status write follows, then `ErrValid` with
+`ErrInt_c` (SG-AP-04, interpretation I18). With equal values, and without `UseRxLength_g`, the status word is the one
+of section 4.5.
+
+### 12.5 Descriptor port
+
+The port takes the size of an access from its owner: a fetch of the MM2S engine has 13 beats with `App_g`, every
+other fetch 8; a status write of the S2MM engine has 6 beats with `App_g`, every other status write 1. For a status
+write the owner passes six words (`Upd_Data`, 192 bits, the status word in bits 31 to 0); the write side holds them
+and feeds them beat by beat to the master in `Command_s`, which ends when the command and all beats are taken. The
+master generics stay as in section 5: commands of up to 31 beats, data buffers of 32 words.

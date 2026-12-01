@@ -2020,7 +2020,8 @@ begin
                 -- clock cycles after their commands (interpretation I20)
                 for c in 0 to 7 loop
                     resetAll;
-                    chain(S2mm_c, 3);
+                    -- Three descriptors after the last one of the packet: a mismatch must stop the engine before them
+                    chain(S2mm_c, 6);
                     N_v := minimum(200, 2 ** LengthWidth_g - 1);
 
                     -- The descriptor with RXEOF: D0 (cases 0, 2 to 4), D1 (cases 1, 5, 7) or D2 (case 6)
@@ -2080,17 +2081,22 @@ begin
                     Sts.Count   <= 1;
                     Sts.Apps(0) <= App_v;
                     SofX_v      := '1' when K_v = 0 else '0';
-                    -- The tail at the descriptor with RXEOF: no further descriptor
+                    -- Without UseRxLength_g every case completes
+                    Ok_v := Ok_v or not UseRxLength_g;
+                    -- The tail at the descriptor with RXEOF when the packet completes, three descriptors later when the
+                    -- receive length does not match
                     start(S2mm_c, descAddr(S2mm_c, 0));
-                    tail(S2mm_c, descAddr(S2mm_c, K_v));
+                    if Ok_v then
+                        tail(S2mm_c, descAddr(S2mm_c, K_v));
+                    else
+                        tail(S2mm_c, descAddr(S2mm_c, K_v + 3));
+                    end if;
                     if c = 7 then
                         -- The status packet waits until the result of the descriptor with RXEOF
                         cycles(400);
                         check_value(Obs.StsCount - StsBase_v, 0, ERROR, "no status packet taken before the results");
                         check_value(Obs.BCount - BBase_v, 0, ERROR, "no status write before the results");
                     end if;
-                    -- Without UseRxLength_g every case completes
-                    Ok_v := Ok_v or not UseRxLength_g;
                     if Ok_v then
                         waitIdle(S2mm_c, "case " & to_string(c));
                         check_value(Obs.ErrCount(S2mm_c) - ErrBase_v(S2mm_c), 0, ERROR, "no error, case " & to_string(c));
@@ -2109,8 +2115,9 @@ begin
                         Exp_v(31)       := '0';
                         Reg(S2mm_c).Run <= '0';
                         waitStopped(S2mm_c, "case " & to_string(c));
-                        check_value(Obs.CmdCount(S2mm_c) - CmdBase_v(S2mm_c), 1 + K_v, ERROR,
-                                    "the commands of the packet, case " & to_string(c));
+                        -- The descriptor after the packet may have been issued before the status packet arrived
+                        check_value(Obs.CmdCount(S2mm_c) - CmdBase_v(S2mm_c) <= 2 + K_v, ERROR,
+                                    "no command after the error, case " & to_string(c));
                         check_value(Obs.CurPtr(S2mm_c), descAddr(S2mm_c, K_v), ERROR, "CURDESC at the descriptor",
                                     C_TB_SCOPE_DEFAULT, HEX);
                     end if;

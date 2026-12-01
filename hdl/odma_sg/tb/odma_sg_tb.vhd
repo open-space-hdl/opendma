@@ -293,6 +293,7 @@ begin
         variable Checked_v  : natural;
         variable Pkts_v     : natural;
         variable PktOpen_v  : boolean;
+        variable PktLen_v   : natural;
 
         procedure cycles (n : natural) is
         begin
@@ -425,13 +426,21 @@ begin
             variable Eof_v   : std_logic;
             variable Bytes_v : natural;
         begin
-            I_v                := k mod MaxDesc_c;
+            I_v              := k mod MaxDesc_c;
             uniform(Seed1_v, Seed2_v, Rand_v);
-            D_v(ch)(I_v).Nxt   := (I_v + 1) mod MaxDesc_c;
-            D_v(ch)(I_v).Len   := 1 + integer(Rand_v * real(minimum(2 ** LengthWidth_g - 2, 3000)));
+            D_v(ch)(I_v).Nxt := (I_v + 1) mod MaxDesc_c;
+            D_v(ch)(I_v).Len := 1 + integer(Rand_v * real(minimum(2 ** LengthWidth_g - 2, 3000)));
             uniform(Seed1_v, Seed2_v, Rand_v);
-            Eof_v              := '1' when Rand_v < 0.5 or k = Total_c - 1 else '0';
-            Sof_v              := '0' when PktOpen_v else '1';
+            Eof_v            := '1' when Rand_v < 0.5 or k = Total_c - 1 else '0';
+            Sof_v            := '0' when PktOpen_v else '1';
+            if Sof_v = '1' then
+                PktLen_v := 0;
+            end if;
+            -- With the check of the receive length an S2MM packet is at most 2**LengthWidth_g - 1 bytes, the longest
+            -- length of APP4 (SG-AP-04): the packet ends where a further full buffer would leave no byte for its end
+            if ch = S2mm_c and UseRxLength_g and PktLen_v + D_v(ch)(I_v).Len > 2 ** LengthWidth_g - 2 then
+                Eof_v := '1';
+            end if;
             D_v(ch)(I_v).Sof   := Sof_v;
             D_v(ch)(I_v).Eof   := Eof_v;
             D_v(ch)(I_v).Cmplt := '0';
@@ -441,11 +450,15 @@ begin
                 if Eof_v = '1' then
                     uniform(Seed1_v, Seed2_v, Rand_v);
                     Bytes_v := 1 + integer(Rand_v * real(D_v(ch)(I_v).Len - 1));
+                    if UseRxLength_g then
+                        Bytes_v := minimum(Bytes_v, 2 ** LengthWidth_g - 1 - PktLen_v);
+                    end if;
                 end if;
                 Cfg(ch).Results(CmdBase_v(ch) + k) <= (true, Bytes_v, Sof_v, Eof_v, ErrNone_c);
             end if;
             ExpSt_v(k) := statusExp(ch, Bytes_v, Sof_v, Eof_v, ErrNone_c);
             PktOpen_v  := Eof_v = '0';
+            PktLen_v   := PktLen_v + Bytes_v;
             if Eof_v = '1' then
                 Pkts_v := Pkts_v + 1;
             end if;
@@ -951,8 +964,12 @@ begin
                         Mem_v.setLatency(MemSg_c, 50);
                         chain(ch, 6);
 
-                        -- Packets of one, two and three descriptors: the ends at D0, D2 and D5
+                        -- Packets of one, two and three descriptors: the ends at D0, D2 and D5; with the check of the
+                        -- receive length each packet within 2**LengthWidth_g - 1 bytes (SG-AP-04)
                         for i in 0 to 5 loop
+                            if ch = S2mm_c and UseRxLength_g then
+                                D_v(ch)(i).Len := minimum(D_v(ch)(i).Len, (2 ** LengthWidth_g - 1) / 3);
+                            end if;
                             D_v(ch)(i).Sof := '1' when i = 0 or i = 1 or i = 3 else '0';
                             D_v(ch)(i).Eof := '1' when i = 0 or i = 2 or i = 5 else '0';
                             writeDesc(ch, i, true);
@@ -1515,17 +1532,17 @@ begin
                     end if;
                 end loop;
 
-                -- Stale: D1 has its Complete bit set, and Drain rises 0 to 40 clock cycles after the handshake of its
-                -- fetch (memory latency 20 clock cycles), before its data, while it enters the buffer and after it has
-                -- reached the head. A stale descriptor at the head before the drain gives its event (SGIntErr, CURDESC
-                -- at it, SG-FE-05); its data during the drain is discarded, and at the head during the drain it gives
-                -- no event (CURDESC at the issued D0). Both outcomes occur in the sweep; never a command after D0, a
-                -- status write or a descriptor written
+                -- Stale: D1 has its Complete bit set, and Drain rises 0 to 50 clock cycles after the handshake of its
+                -- fetch (memory latency 20 clock cycles, fetches of 8 or, with the user application fields, 13 words),
+                -- before its data, while it enters the buffer and after it has reached the head. A stale descriptor at
+                -- the head before the drain gives its event (SGIntErr, CURDESC at it, SG-FE-05); its data during the
+                -- drain is discarded, and at the head during the drain it gives no event (CURDESC at the issued D0).
+                -- Both outcomes occur in the sweep; never a command after D0, a status write or a descriptor written
                 for ch in 0 to 1 loop
                     if Incl_c(ch) then
                         K_v := 0;
 
-                        for d in 0 to 40 loop
+                        for d in 0 to 50 loop
                             resetAll;
                             chain(ch, 4);
                             D_v(ch)(1).Cmplt := '1';
@@ -1568,8 +1585,8 @@ begin
 
                         end loop;
 
-                        log(ID_SEQUENCER, "stale sweep: event in " & to_string(K_v) & " of 41 drain times");
-                        check_value(K_v > 0 and K_v < 41, ERROR, "stale sweep: drain times before and after the event");
+                        log(ID_SEQUENCER, "stale sweep: event in " & to_string(K_v) & " of 51 drain times");
+                        check_value(K_v > 0 and K_v < 51, ERROR, "stale sweep: drain times before and after the event");
                     end if;
                 end loop;
 
@@ -1719,6 +1736,7 @@ begin
                         Checked_v        := 0;
                         Pkts_v           := 0;
                         PktOpen_v        := false;
+                        PktLen_v         := 0;
 
                         -- Software model: the ring of 16 descriptors is prepared ahead of the tail, every completed
                         -- descriptor is checked and prepared again with new values before the tail moves over it

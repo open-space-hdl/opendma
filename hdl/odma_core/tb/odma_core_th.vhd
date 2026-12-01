@@ -51,20 +51,25 @@ entity odma_core_th is
         Mm2sBufferBeats_g : positive := 64;
         S2mmBufferBeats_g : positive := 64;
         ExtRegs_g         : boolean  := true;
-        IncludeSg_g       : boolean  := false
+        IncludeSg_g       : boolean  := false;
+        StsCntrlStrm_g    : boolean  := false;
+        UseRxLength_g     : boolean  := false;
+        MicroDma_g        : boolean  := false
     );
     port (
-        Mm2sIrq    : out   std_logic;
-        S2mmIrq    : out   std_logic;
-        EccIrq     : out   std_logic;
-        Mm2sRstOut : out   std_logic;
-        S2mmRstOut : out   std_logic;
-        PeerBytes  : in    natural                       := 0; -- A change from 0 starts a packet of the stream peer
-        PeerEmpty  : in    std_logic                     := '0'; -- '1': the stream peer sends a packet without bytes
-        FixedRd    : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, MM2S
-        FixedWr    : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, S2MM
-        ObsClear   : in    std_logic                     := '0'; -- A change restarts the S2MM stream counters
-        Obs        : out   CoreObs_r
+        Mm2sIrq     : out   std_logic;
+        S2mmIrq     : out   std_logic;
+        EccIrq      : out   std_logic;
+        Mm2sRstOut  : out   std_logic;
+        S2mmRstOut  : out   std_logic;
+        CntrlRstOut : out   std_logic;
+        StsRstOut   : out   std_logic;
+        PeerBytes   : in    natural                       := 0; -- A change from 0 starts a packet of the stream peer
+        PeerEmpty   : in    std_logic                     := '0'; -- '1': the stream peer sends a packet without bytes
+        FixedRd     : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, MM2S
+        FixedWr     : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, S2MM
+        ObsClear    : in    std_logic                     := '0'; -- A change restarts the S2MM stream counters
+        Obs         : out   CoreObs_r
     );
 end entity;
 
@@ -75,6 +80,20 @@ architecture sim of odma_core_th is
 
     signal Clk : std_logic := '0';
     signal Rst : std_logic := '1';
+
+    -- Control and status streams (phase c)
+    signal C_Data     : std_logic_vector(31 downto 0);
+    signal C_Keep     : std_logic_vector(3 downto 0);
+    signal C_Last     : std_logic;
+    signal C_Valid    : std_logic;
+    signal C_Ready    : std_logic;
+    signal T_Data     : std_logic_vector(31 downto 0);
+    signal T_Keep     : std_logic_vector(3 downto 0);
+    signal T_Last     : std_logic;
+    signal T_Valid    : std_logic;
+    signal T_Ready    : std_logic;
+    signal CntrlRst_i : std_logic;
+    signal StsRst_i   : std_logic;
 
     -- Register port
     signal L_ArAddr  : std_logic_vector(9 downto 0);
@@ -207,7 +226,10 @@ begin
             S2mmBurstBeats_g  => S2mmBurstBeats_g,
             Mm2sBufferBeats_g => Mm2sBufferBeats_g,
             S2mmBufferBeats_g => S2mmBufferBeats_g,
-            ExtRegs_g         => ExtRegs_g
+            ExtRegs_g         => ExtRegs_g,
+            StsCntrlStrm_g    => StsCntrlStrm_g,
+            UseRxLength_g     => UseRxLength_g,
+            MicroDma_g        => MicroDma_g
         )
         port map (
             Clk               => Clk,
@@ -299,8 +321,23 @@ begin
             S2mm_Irq          => S2mmIrq_i,
             Ecc_Irq           => EccIrq,
             Mm2s_RstOut       => Mm2sRstOut,
-            S2mm_RstOut       => S2mmRstOut_i
+            S2mm_RstOut       => S2mmRstOut_i,
+            M_Cntrl_Data      => C_Data,
+            M_Cntrl_Keep      => C_Keep,
+            M_Cntrl_Last      => C_Last,
+            M_Cntrl_Valid     => C_Valid,
+            M_Cntrl_Ready     => C_Ready,
+            S_Sts_Data        => T_Data,
+            S_Sts_Keep        => T_Keep,
+            S_Sts_Last        => T_Last,
+            S_Sts_Valid       => T_Valid,
+            S_Sts_Ready       => T_Ready,
+            Cntrl_RstOut      => CntrlRst_i,
+            Sts_RstOut        => StsRst_i
         );
+
+    CntrlRstOut <= CntrlRst_i;
+    StsRstOut   <= StsRst_i;
 
     S2mmRstOut <= S2mmRstOut_i;
 
@@ -532,6 +569,36 @@ begin
             In_Ready => Mm2s_Ready
         );
 
+    -- Control stream: AXI4-Stream VVC 2 (slave); status stream: AXI4-Stream VVC 3 (master), 32 bits (phase c)
+    i_axis_cntrl : entity work.odma_tb_axis_slave
+        generic map (
+            InstanceIdx_g => 2,
+            DataWidth_g   => 32
+        )
+        port map (
+            Clk      => Clk,
+            In_Data  => C_Data,
+            In_Keep  => C_Keep,
+            In_Last  => C_Last,
+            In_Valid => C_Valid,
+            In_Ready => C_Ready
+        );
+
+    i_axis_sts : entity work.odma_tb_axis_master
+        generic map (
+            InstanceIdx_g => 3,
+            DataWidth_g   => 32
+        )
+        port map (
+            Clk       => Clk,
+            Out_Data  => T_Data,
+            Out_User  => open,
+            Out_Keep  => T_Keep,
+            Out_Last  => T_Last,
+            Out_Valid => T_Valid,
+            Out_Ready => T_Ready
+        );
+
     -----------------------------------------------------------------------------------------------
     -- Monitor of the AXI4 transactions
     -----------------------------------------------------------------------------------------------
@@ -608,9 +675,11 @@ begin
     -- the reset
     -----------------------------------------------------------------------------------------------
     p_idle : process (Clk) is
-        variable Mm2sReported_v : boolean := false;
-        variable S2mmReported_v : boolean := false;
-        variable SgReported_v   : boolean := false;
+        variable Mm2sReported_v  : boolean := false;
+        variable S2mmReported_v  : boolean := false;
+        variable SgReported_v    : boolean := false;
+        variable CntrlReported_v : boolean := false;
+        variable StsReported_v   : boolean := false;
     begin
         if rising_edge(Clk) then
             -- Direct Register Mode: the descriptor port keeps its idle values (CO-SG-01)
@@ -619,6 +688,20 @@ begin
                    Sg_BReady /= '0' then
                     alert(ERROR, "the descriptor port left its idle values in Direct Register Mode", "odma_core_th");
                     SgReported_v := true;
+                end if;
+            end if;
+            -- The control and status streams without their function keep their idle values (CO-CS-01)
+            if not (IncludeSg_g and StsCntrlStrm_g and IncludeMm2s_g) and not CntrlReported_v and Rst = '0' then
+                if C_Valid /= '0' or C_Last /= '0' or unsigned(C_Data) /= 0 or unsigned(C_Keep) /= 0 or
+                   CntrlRst_i /= '0' then
+                    alert(ERROR, "the control stream, which is not included, left its idle values", "odma_core_th");
+                    CntrlReported_v := true;
+                end if;
+            end if;
+            if not (IncludeSg_g and StsCntrlStrm_g and IncludeS2mm_g) and not StsReported_v and Rst = '0' then
+                if T_Ready /= '0' or StsRst_i /= '0' then
+                    alert(ERROR, "the status stream, which is not included, left its idle values", "odma_core_th");
+                    StsReported_v := true;
                 end if;
             end if;
             if not IncludeMm2s_g and not Mm2sReported_v and Rst = '0' then

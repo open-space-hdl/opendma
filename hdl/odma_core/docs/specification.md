@@ -42,7 +42,7 @@ length and the micro DMA configuration (section 3.8).
 | ID | Requirement | PG021 items |
 | --- | --- | --- |
 | CO-CF-01 | The core shall have the generics of architecture section 6 with their ranges and defaults; in every configuration of these ranges both channels shall move data with the address width, the length width, the memory and stream widths and the burst sizes of the configuration, and the configuration words of the extension window shall read the values of the generics. | `FEAT.ADDR64`, `FEAT.WIDTH`, `FEAT.LENWIDTH` |
-| CO-CF-02 | A configuration without a channel (`IncludeMm2s_g` and `IncludeS2mm_g` false), with `StsCntrlStrm_g`, `UseRxLength_g` or `MicroDma_g` true, or with generics that `coreConfigError` of `odma_pkg` rejects shall stop the elaboration with a message that names the generic. | none (configuration check) |
+| CO-CF-02 | A configuration without a channel (`IncludeMm2s_g` and `IncludeS2mm_g` false) or with generics that `coreConfigError` of `odma_pkg` rejects shall stop the elaboration with a message that names the generic. | none (configuration check) |
 | CO-CF-03 | The ports of a channel that the configuration does not include shall keep constant idle values: valid and ready outputs, `WLast`, `TLast` and the interrupt output '0', `ArBurst` and `AwBurst` INCR ("01"), `ArCache` and `AwCache` "0011", all other outputs 0; its registers shall read 0 and ignore writes, and the other channel shall work unchanged. | `FEAT.CHANNEL` |
 
 ### 3.3 Programming sequences
@@ -66,7 +66,7 @@ length and the micro DMA configuration (section 3.8).
 
 | ID | Requirement | PG021 items |
 | --- | --- | --- |
-| CO-FT-01 | The FT buffers of the channels and of the Scatter/Gather engine shall appear in the extension window at the indices of the `odma_registers` architecture (section 8): 0 MM2S read data, 1 S2MM data, 2 S2MM chunk, 3 S2MM write data, 4 MM2S transfer, 5 MM2S response; with `IncludeSg_g` 6 MM2S descriptor buffer, 7 S2MM descriptor buffer, 8 read data and 9 write data of the descriptor port. An injection at an index shall reach that buffer only; the corrected single error of a transfer through it shall be counted at that index only and set the SEC flag and `Ecc_Irq` when enabled; indices of an excluded channel, the indices 6 to 9 without `IncludeSg_g` and the indices 10 to 15 shall count nothing. Without `ExtRegs_g` the window reads 0 and `Ecc_Irq` stays low. | none (extension) |
+| CO-FT-01 | The FT buffers of the channels and of the Scatter/Gather engine shall appear in the extension window at the indices of the `odma_registers` architecture (section 8): 0 MM2S read data, 1 S2MM data, 2 S2MM chunk, 3 S2MM write data, 4 MM2S transfer, 5 MM2S response; with `IncludeSg_g` 6 MM2S descriptor buffer, 7 S2MM descriptor buffer, 8 read data and 9 write data of the descriptor port. An injection at an index shall reach that buffer only; the corrected single error of a transfer through it shall be counted at that index only and set the SEC flag and `Ecc_Irq` when enabled; indices of an excluded channel, the indices 6 to 9 without `IncludeSg_g` and the indices 12 to 15 shall count nothing (10 and 11: CO-CS-06). Without `ExtRegs_g` the window reads 0 and `Ecc_Irq` stays low. | none (extension) |
 | CO-FT-02 | In data mode of the error injection (`ECC_INJECT.Data`), a single error injected at any index shall be corrected, so that data, lengths and results are unchanged; a double error shall corrupt the word of its buffer, which is passed on as read: index 0 and 1 a byte of the stream or of the memory, index 3 a byte written to the memory, index 4 the length of the MM2S packet, index 5 the result code of the MM2S transfer, index 2 the length of the S2MM chunk. | none (extension) |
 
 ### 3.6 Scatter/Gather Mode
@@ -92,7 +92,7 @@ length and the micro DMA configuration (section 3.8).
 | CO-SG-12 | A halt or an error inside an MM2S packet of several descriptors shall end the packet on the stream with `TLast` on the last beat of the last accepted descriptor before `DMASR.Halted` is set (`odma_mm2s` MM-SG-04). | `*_DMACR.RS` |
 | CO-SG-13 | A write error of an S2MM buffer reported after the channel has accepted the next buffer shall give the failing descriptor its error status and `S2MM_CURDESC`, the next descriptor the status of a buffer whose packet the halt cut off (none when it received no byte), and no further descriptor a transfer; the channel shall halt with the error flags and work again after a soft reset (`odma_s2mm` S2-RS-03, S2-RS-06, `odma_sg` interpretation SGI-15). | `S2MM_DMASR.DMASlvErr`, `DESC.S2MM_STATUS.Cmplt` |
 
-### 3.8 Requirements of phase c
+### 3.8 Control and status streams, micro DMA (phase c)
 
 | ID | Requirement | PG021 items |
 | --- | --- | --- |
@@ -122,6 +122,5 @@ The core adds no interpretation of \[PG021\]; it inherits those of `odma_registe
 
 ## 6. Configuration parameters
 
-The generics, their ranges and defaults are those of architecture section 6 ("Generics"). Until phase c,
-`StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` must be false, and at least one channel must be included
-(CO-CF-02).
+The generics, their ranges and defaults are those of architecture section 6 ("Generics"). At least one channel must
+be included (CO-CF-02); `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` take effect as in CO-CF-04.

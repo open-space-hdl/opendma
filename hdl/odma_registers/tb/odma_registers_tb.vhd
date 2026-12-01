@@ -1077,6 +1077,9 @@ begin
                 pulseEcc(true, 15, 4);
                 pulseEcc(false, 15, 4);
                 pulseEcc(true, 6, 1);
+                -- The stream buffers 10 and 11 exist in Scatter/Gather Mode only, also with StsCntrlStrm_c
+                pulseEcc(true, 10, 1);
+                pulseEcc(false, 11, 1);
                 chk(EccCount_c, x"00010003", "buffer 0");
                 chk(EccCount_c + 4, x"00000001", "buffer 1");
                 chk(EccCount_c + 8, x"00010000", "buffer 2");
@@ -1084,6 +1087,8 @@ begin
                 chk(EccCount_c + 16, x"00000002", "buffer 4");
                 chk(EccCount_c + 20, x"00030000", "buffer 5");
                 chk(EccCount_c + 24, Zero_c, "index 6 without a buffer");
+                chk(EccCount_c + 40, Zero_c, "index 10 without a buffer");
+                chk(EccCount_c + 44, Zero_c, "index 11 without a buffer");
                 chk(EccCount_c + 60, Zero_c, "index 15 without a buffer");
                 -- ECC_STATUS and Ecc_Irq with and without the enables
                 chk(EccStatus_c, x"00000003", "ECC_STATUS");
@@ -1236,14 +1241,16 @@ begin
                 cycles(20);
                 check_value(Obs.CmdCount(Mm2s_c) + Obs.CmdCount(S2mm_c), 0, ERROR, "no transfer command");
 
-                -- FT buffers of the engine at the indices 6 to 9: 6 and 7 only with their channel
-                for n in 6 to 9 loop
+                -- FT buffers of the engine at the indices 6 to 9 and of the streams at 10 and 11 (StsCntrlStrm_c): 6
+                -- and 10 only with MM2S, 7 and 11 only with S2MM
+                for n in 6 to 11 loop
                     pulseEcc(true, n, 1);
                     pulseEcc(false, n, 2);
                     Cnt_v := Obs.InjCount;
                     wr(EccInject_c, std_logic_vector(to_unsigned(n, 32)) or x"00000200");
                     cycles(3);
-                    if (n = 6 and not Incl_c(Mm2s_c)) or (n = 7 and not Incl_c(S2mm_c)) then
+                    if ((n = 6 or n = 10) and not Incl_c(Mm2s_c)) or ((n = 7 or n = 11) and not Incl_c(S2mm_c)) or
+                       (n >= 10 and not StsCntrlStrm_c) then
                         chk(EccCount_c + 4 * n, Zero_c, "no ECC counter without the channel, index " & to_string(n));
                         check_value(Obs.InjCount, Cnt_v, ERROR, "no injection without the channel, index " & to_string(n));
                     else

@@ -237,10 +237,11 @@ of its `ErrInj_BitFlip` input and applies it to the next codeword written. Witho
 | 7 | S2MM descriptor buffer of the Scatter/Gather engine (`olo_ft_fifo_sync`) | b |
 | 8 | Read data buffer of the descriptor port (`olo_ft_axi_master_simple`) | b |
 | 9 | Write data buffer of the descriptor port (`olo_ft_axi_master_simple`) | b |
-| 10, 11 | Control and status stream buffers | c |
+| 10 | MM2S control buffer of the control stream (`olo_ft_fifo_sync` of MM-3) | c |
+| 11 | S2MM status buffer of the status stream (`olo_ft_fifo_sync` of S2-3) | c |
 | 12 to 15 | Reserved | |
 
-Buffers of an excluded channel or a later phase count nothing.
+Buffers of an excluded channel or stream count nothing.
 
 ## 9. Timing
 

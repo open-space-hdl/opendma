@@ -9,7 +9,8 @@ register interface, the AXI DMA product guide PG021 v7.1. It is written from the
 the RTL and without vendor driver code. A Scenario collects steps (reset, start of a channel, transfers) and writes
 the files the sequence player of the testbenches executes (hdl/odma_pkg/docs/architecture.md, section 3.3):
 
-- sequence.txt                 register accesses, interrupt waits and stream packets
+- sequence.txt                 register accesses, interrupt waits and stream packets (also the control packets
+                               expected and the status packets sent, phase c)
 - memory.txt                   initial memory image of the MM2S read port (source buffers)
 - expected_memory.txt          memory contents expected after the scenario on the S2MM write port (destination
                                buffers)
@@ -84,6 +85,11 @@ class DrTransfer:
     buffer_len: int = 0   # S2MM: value of S2MM_LENGTH (0: the packet length)
 
 
+# Flag word of a control packet (interpretation I15) and of the status packets of the model
+CNTRL_FLAG = 0xA000_0000
+STS_FLAG = 0x5000_0000
+
+
 class Scenario:
     """Steps of a test and the generator of its files."""
 
@@ -119,12 +125,23 @@ class Scenario:
         self.lines.append(f"I {channel} {level} {self.timeout}")
 
     def packet(self, command, data):
-        """Queues a packet; returns the index of an S packet in the file (for await_sent)."""
+        """Queues a packet: S sent on the S2MM stream, E expected on the MM2S stream, C expected on the control stream,
+        U sent on the status stream; returns the index of an S packet in the file (for await_sent)."""
         self.lines.append(f"{command} " + " ".join(f"{b:02X}" for b in data))
         if command == "S":
             self.sent += 1
             return self.sent - 1
         return None
+
+    def control_packet(self, app):
+        """A control packet expected on the control stream: the flag word and APP0 to APP4 of the descriptor with TXSOF
+        (PG021 section "AXI Control Stream", Figure 38)."""
+        self.packet("C", _le([CNTRL_FLAG] + list(app)))
+
+    def status_packet(self, app, flag=STS_FLAG):
+        """A status packet sent on the status stream: a flag word of the stream peer and APP0 to APP4 (PG021 section
+        "AXI Status Stream", Figure 40)."""
+        self.packet("U", _le([flag] + list(app)))
 
     def await_sent(self, index):
         """Waits until the S packet with the index is sent, while later packets may still wait."""
@@ -330,7 +347,11 @@ class Scenario:
         self.read_reg(base + Regs.CURDESC, curdesc & 0xFFFFFFFF)
 
 
-DESC_BYTES = 32      # words 0x00 to 0x1C (no user application fields before phase c)
+DESC_BYTES = 32      # words 0x00 to 0x1C; with the user application fields 0x00 to 0x3C (phase c)
+
+def app_words(seed):
+    """Five user application words that differ per seed and per word."""
+    return [(0x41500000 + (seed * 0x10 + i) * 0x1F3) & 0xFFFFFFFF ^ (seed << 20) for i in range(5)]
 
 
 @dataclass
@@ -343,13 +364,20 @@ class SgBuffer:
     sof: bool = True        # MM2S TXSOF; S2MM: RXSOF expected
     eof: bool = True        # MM2S TXEOF; S2MM: RXEOF expected
     cmplt: bool = False     # completed bit in the initial image (a stale descriptor)
+    app: list = None        # phase c: APP0 to APP4 of the descriptor image (words 0x20 to 0x30, and three words of
+                            # software after them that the engine never writes)
+    app_exp: list = None    # S2MM, phase c: APP0 to APP4 after the status write (the status packet with RXEOF)
 
 
 def _words(nxt, channel, b):
     control = b.length
     if channel == "MM2S":
         control |= (1 << 27 if b.sof else 0) | (1 << 26 if b.eof else 0)
-    return [nxt & 0xFFFFFFFF, nxt >> 32, b.addr & 0xFFFFFFFF, b.addr >> 32, 0, 0, control, 1 << 31 if b.cmplt else 0]
+    words = [nxt & 0xFFFFFFFF, nxt >> 32, b.addr & 0xFFFFFFFF, b.addr >> 32, 0, 0, control, 1 << 31 if b.cmplt else 0]
+    if b.app is not None:
+        # APP0 to APP4 and the three words of software (descriptor offsets 0x34 to 0x3C)
+        words += list(b.app) + [(0x5F570000 + (b.addr >> 4) + k) & 0xFFFFFFFF for k in range(3)]
+    return words
 
 
 def status_word(channel, b, errors=0):
@@ -389,6 +417,9 @@ class SgChain:
             words = _words(self.addrs[(i + 1) % n], self.channel, b)
             if i in written:
                 words[7] = status_word(self.channel, b, errors.get(i, 0))
+                # S2MM with the status stream: APP0 to APP4 written, the status packet with RXEOF, else 0 (SG-AP-02)
+                if self.channel == "S2MM" and b.app is not None:
+                    words[8:13] = b.app_exp if b.app_exp is not None else [0] * 5
             out.append((a, _le(words)))
         return out
 
@@ -1186,13 +1217,237 @@ def sg_boundary_rate(addr_width=32, length_width=14, buf_len=1024, aligned=True,
     return s
 
 
+def _with_len(app, length, length_width):
+    """APP0 to APP4 with the receive length in the length_width low bits of APP4 (Table 40)."""
+    mask = (1 << length_width) - 1
+    return list(app[:4]) + [(app[4] & ~mask & 0xFFFFFFFF) | (length & mask)]
+
+
+def sg_streams(addr_width=32, length_width=14, channels=("MM2S", "S2MM"), seed=31, rx=False, reset=True):
+    """The control and status streams (phase c). MM2S: a chain of 12 descriptors forming packets of one to three
+    buffers, APP0 to APP4 in every descriptor; one control packet per packet with the APP words of its descriptor with
+    TXSOF (Table 32), the APP words of the other descriptors ignored. S2MM: 12 buffers holding packets over one to
+    three buffers, the status packet of each packet sent before its data or after it; APP0 to APP4 of the status
+    packet in the descriptor with RXEOF, 0 in the others (Tables 39 and 40); the three words after APP4 unchanged. rx:
+    APP4 carries the receive length of the packet. reset: False leaves out the soft reset at the start."""
+    rng = random.Random(seed)
+    buffers = Buffers(addr_width, rng)
+    s = Scenario("sg_streams", addr_width=addr_width, channels=channels, guard=16)
+    limit = min(_length_limit(length_width), 1000)
+    if reset:
+        s.reset()
+        s.check_cleared()
+    if "MM2S" in channels:
+        s.comment("MM2S: control packets of packets of one to three descriptors")
+        descs = []
+        for g in _groups(rng, 12, 3):
+            data = b""
+            for j in range(g):
+                n = rng.randint(1, limit)
+                d = random_bytes(n, rng)
+                descs.append(SgBuffer(buffers.take(n, cross=rng.random() < 0.3), n, d, sof=j == 0, eof=j == g - 1,
+                                      app=app_words(len(descs))))
+                s.memory.append((descs[-1].addr, d))
+                data += d
+            s.control_packet(descs[-g].app)
+            s.packet("E", data)
+        c = SgChain("MM2S", _desc_base("MM2S", addr_width, high=True), descs)
+        s.sg_descriptors(c, range(12))
+        s.sg_start("MM2S", c.addrs[0])
+        s.sg_tail("MM2S", c.addrs[11])
+        s.lines.append("A")
+        s.sg_complete("MM2S", c.addrs[11])
+    if "S2MM" in channels:
+        s.comment("S2MM: status packets of packets over one to three buffers, before or after the data")
+        descs = []
+        pkts = []
+        for gi, g in enumerate(_groups(rng, 12, 3)):
+            lens = [rng.randint(1, limit) for _ in range(g)]
+            total = sum(lens)
+            size = rng.randint(total - lens[-1] + 1, total)
+            data = random_bytes(size, rng)
+            sts = app_words(100 + gi)
+            if rx:
+                sts = _with_len(sts, size, length_width)
+            pkts.append((data, sts, rng.random() < 0.5))
+            off = 0
+            for j, n in enumerate(lens):
+                part = data[off:off + n]
+                off += n
+                descs.append(SgBuffer(buffers.take(n, cross=rng.random() < 0.3), n, part, sof=j == 0, eof=j == g - 1,
+                                      app=[0xDEAD0000 + 16 * len(descs) + k for k in range(5)],
+                                      app_exp=sts if j == g - 1 else None))
+                _guarded(s, descs[-1].addr, part)
+        c = SgChain("S2MM", _desc_base("S2MM", addr_width, high=True), descs)
+        s.sg_descriptors(c, range(12))
+        s.sg_start("S2MM", c.addrs[0])
+        s.sg_tail("S2MM", c.addrs[11])
+        # The status packet before its data packet, or once the data packet is sent
+        for data, sts, after in pkts:
+            if not after:
+                s.status_packet(sts)
+            index = s.packet("S", data)
+            if after:
+                s.await_sent(index)
+                s.status_packet(sts)
+        s.lines.append("A")
+        s.sg_complete("S2MM", c.addrs[11])
+    return s
+
+
+def sg_rxlength(addr_width=32, length_width=14, seed=32):
+    """The receive length of the status stream (Table 17, bit 4; Table 40): packets of one and two buffers whose
+    receive length matches complete; a packet whose receive length is one byte short sets DMAIntErr in S2MM_DMASR and
+    in the status of its descriptor with RXEOF (Cmplt 0, the APP words written, interpretation I18) and halts the
+    channel; after a soft reset the next packets complete."""
+    rng = random.Random(seed)
+    buffers = Buffers(addr_width, rng)
+    s = Scenario("sg_rxlength", addr_width=addr_width, channels=("S2MM",), guard=16)
+    limit = min(_length_limit(length_width), 1000)
+    base = _desc_base("S2MM", addr_width)
+
+    def chain(at, groups, short=None):
+        descs = []
+        for gi, g in enumerate(groups):
+            lens = [rng.randint(2, limit) for _ in range(g)]
+            total = sum(lens)
+            size = rng.randint(total - lens[-1] + 1, total)
+            data = random_bytes(size, rng)
+            sts = _with_len(app_words(200 + at + gi), size - (1 if gi == short else 0), length_width)
+            s.status_packet(sts)
+            s.packet("S", data)
+            off = 0
+            for j, n in enumerate(lens):
+                part = data[off:off + n]
+                off += n
+                descs.append(SgBuffer(buffers.take(n), n, part, sof=j == 0, eof=j == g - 1,
+                                      app=[0xBEEF0000 + 16 * len(descs) + k for k in range(5)],
+                                      app_exp=sts if j == g - 1 else None))
+                _guarded(s, descs[-1].addr, part)
+        return descs
+
+    s.reset()
+    s.comment("S2MM: matching receive lengths")
+    descs = chain(0, [1, 2])
+    c = SgChain("S2MM", base, descs)
+    s.sg_descriptors(c, range(len(descs)))
+    s.sg_start("S2MM", c.addrs[0], threshold=2)
+    s.sg_tail("S2MM", c.addrs[-1])
+    s.lines.append("A")
+    s.sg_complete("S2MM", c.addrs[-1])
+    s.reset()
+    s.comment("S2MM: a receive length one byte short")
+    descs = chain(10, [2], short=0)
+    c = SgChain("S2MM", base + 0x4000, descs)
+    s.desc_memory += c.image()
+    s.desc_expected += c.expected(range(len(descs)), {len(descs) - 1: ST_DMA_INT_ERR})
+    s.sg_start("S2MM", c.addrs[0])
+    s.sg_tail("S2MM", c.addrs[-1])
+    s.lines.append("A")
+    s.sg_failed("S2MM", Regs.DMA_INT_ERR, c.addrs[-1])
+    s.reset()
+    s.check_cleared()
+    s.comment("S2MM: packets after the soft reset")
+    descs = chain(20, [1, 1])
+    c = SgChain("S2MM", base + 0x8000, descs)
+    s.sg_descriptors(c, range(len(descs)))
+    s.sg_start("S2MM", c.addrs[0], threshold=2)
+    s.sg_tail("S2MM", c.addrs[-1])
+    s.lines.append("A")
+    s.sg_complete("S2MM", c.addrs[-1])
+    return s
+
+
+def sg_status_halt(addr_width=32, length_width=14, seed=33, stream_bytes=4):
+    """A halt cuts an S2MM packet (interpretation I17): the stream peer sends a packet longer than the buffers up to the
+    tail, the channel is halted while the rest waits at the stream input and started again without a soft reset; the
+    status packet of the cut packet, sent after the halt, is dropped at the start, and the next three packets get
+    their own status packets in their descriptors with RXEOF (APP4 with the packet length)."""
+    rng = random.Random(seed)
+    buffers = Buffers(addr_width, rng)
+    s = Scenario("sg_status_halt", addr_width=addr_width, channels=("S2MM",), guard=16)
+    limit = min(_length_limit(length_width), 600)
+    base = _desc_base("S2MM", addr_width)
+    s.reset()
+    s.comment("S2MM: a packet cut by a halt")
+    n = limit
+    cut = random_bytes(3 * n, rng)
+    d0 = SgBuffer(buffers.take(n), n, cut[:n], sof=True, eof=False, app=[0xCAFE0000 + k for k in range(5)])
+    c = SgChain("S2MM", base, [d0])
+    _guarded(s, d0.addr, cut[:n])
+    s.desc_memory += c.image()
+    # The buffer is full without RXEOF: its status with the bytes, RXSOF, Cmplt and APP words 0 (SG-AP-02)
+    s.desc_expected += c.expected([0])
+    s.sg_start("S2MM", c.addrs[0])
+    s.sg_tail("S2MM", c.addrs[0])
+    s.packet("S", cut)
+    s.poll_reg(Regs.BASE["S2MM"] + Regs.DMASR, Regs.IDLE, Regs.IDLE)
+    s.halt("S2MM")
+    s.status_packet(app_words(300))
+    s.comment("S2MM: three packets after the start without a soft reset")
+    descs = []
+    for k in range(3):
+        m = rng.randint(1, limit)
+        data = random_bytes(m, rng)
+        # APP4 carries the packet length, so that the packets also complete with the check of the receive length
+        sts = _with_len(app_words(301 + k), m, length_width)
+        s.status_packet(sts)
+        s.packet("S", data)
+        descs.append(SgBuffer(buffers.take(m), m, data, app=[0xF00D0000 + 16 * k + j for j in range(5)],
+                              app_exp=sts))
+        _guarded(s, descs[-1].addr, data)
+    c2 = SgChain("S2MM", base + 0x4000, descs)
+    s.sg_descriptors(c2, range(3))
+    s.sg_start("S2MM", c2.addrs[0], threshold=3)
+    s.sg_tail("S2MM", c2.addrs[2])
+    s.lines.append("A")
+    s.sg_complete("S2MM", c2.addrs[2])
+    return s
+
+
+def micro(addr_width=32, length_width=14, sg=False, burst_bytes=128, seed=34):
+    """The micro DMA configuration (D20, I19): transfers of one byte to one burst of bytes, at buffer addresses aligned
+    to 4 KB and at unaligned addresses inside a burst, in both channels, as software for micro mode programs them; in
+    Direct Register Mode and with sg in Scatter/Gather Mode, one buffer per packet."""
+    rng = random.Random(seed)
+    s = Scenario("micro_sg" if sg else "micro", addr_width=addr_width, guard=16)
+    s.reset()
+    lens = [1, burst_bytes, rng.randint(2, burst_bytes - 1), burst_bytes // 2]
+    addrs = [0x0010_0000 + k * 0x1000 for k in range(len(lens))]
+    # Unaligned inside a burst: the buffer ends at the end of its burst at most
+    addrs[2] += burst_bytes - lens[2]
+    addrs[3] += 3
+    if not sg:
+        for ch in ("MM2S", "S2MM"):
+            s.start(ch)
+        for k, (a, n) in enumerate(zip(addrs, lens)):
+            s.transfer(DrTransfer("MM2S", a, random_bytes(n, rng)))
+            s.transfer(DrTransfer("S2MM", a + 0x0008_0000, random_bytes(n, rng)))
+        return s
+    for ch in ("MM2S", "S2MM"):
+        descs = []
+        for a, n in zip(addrs, lens):
+            data = random_bytes(n, rng)
+            addr = a + (0x0008_0000 if ch == "S2MM" else 0)
+            descs.append(SgBuffer(addr, n, data))
+        c = SgChain(ch, _desc_base(ch, addr_width), descs)
+        s.sg_descriptors(c, range(len(descs)))
+        s.sg_start(ch, c.addrs[0], threshold=len(descs))
+        s.sg_tail(ch, c.addrs[-1])
+        s.sg_buffers(c, range(len(descs)))
+        s.lines.append("A")
+        s.sg_complete(ch, c.addrs[-1])
+    return s
+
+
 SCENARIOS = {"dr_reference": dr_reference, "dr_random": dr_random, "dr_concurrent": dr_concurrent,
              "dr_errors": dr_errors, "sg_reference": sg_reference, "sg_tail_moves": sg_tail_moves,
              "sg_cyclic": sg_cyclic, "sg_errors": sg_errors, "sg_delay": sg_delay,
              "sg_delay_overlap": sg_delay_overlap, "sg_reset_load": sg_reset_load,
              "sg_multi_buffer": sg_multi_buffer, "sg_write_overlap": sg_write_overlap, "sg_empty": sg_empty,
              "keyhole": keyhole,
-             "sg_boundary_rate": sg_boundary_rate}
+             "sg_boundary_rate": sg_boundary_rate, "sg_streams": sg_streams, "sg_rxlength": sg_rxlength,
+             "sg_status_halt": sg_status_halt, "micro": micro}
 
 
 def main():

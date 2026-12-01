@@ -19,7 +19,7 @@ DEFAULTS = {
     "IncludeMm2s_g": True, "IncludeS2mm_g": True, "LengthWidth_g": 14, "AddrWidth_g": 32,
     "Mm2sMemWidth_g": 32, "S2mmMemWidth_g": 32, "Mm2sStreamWidth_g": 32, "S2mmStreamWidth_g": 32,
     "Mm2sBurstBeats_g": 16, "S2mmBurstBeats_g": 16, "Mm2sBufferBeats_g": 64, "S2mmBufferBeats_g": 64,
-    "ExtRegs_g": True, "IncludeSg_g": False,
+    "ExtRegs_g": True, "IncludeSg_g": False, "StsCntrlStrm_g": False, "UseRxLength_g": False, "MicroDma_g": False,
 }
 
 
@@ -45,19 +45,37 @@ CONFIGS = {
     "sg_lw8": {"IncludeSg_g": True, "LengthWidth_g": 8, **channel("Mm2s", 128, 8, 4), **channel("S2mm", 64, 8, 2)},
     "sg_mm2s_only": {"IncludeSg_g": True, "IncludeS2mm_g": False},
     "sg_s2mm_only": {"IncludeSg_g": True, "IncludeMm2s_g": False},
+    # Phase c: the control and status streams, the receive length, the micro DMA configuration
+    "sg_sts": {"IncludeSg_g": True, "StsCntrlStrm_g": True},
+    "sg_sts_rx_aw64": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "AddrWidth_g": 64,
+                       "LengthWidth_g": 26, **channel("Mm2s", 256, 64, 8), **channel("S2mm", 512, 256, 4)},
+    "sg_sts_mm2s_only": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "IncludeS2mm_g": False},
+    "sg_sts_s2mm_only": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "IncludeMm2s_g": False},
+    "dr_sts": {"StsCntrlStrm_g": True, "UseRxLength_g": True, "MicroDma_g": True},
+    "micro": {"MicroDma_g": True, **channel("Mm2s", 64, 32, 16), **channel("S2mm", 64, 32, 16)},
+    "sg_micro": {"IncludeSg_g": True, "MicroDma_g": True, **channel("Mm2s", 64, 32, 16), **channel("S2mm", 64, 32, 16)},
 }
 
 
+def phase_c(g):
+    """A configuration of phase c: the tests of phases a and b run in the others."""
+    return g["StsCntrlStrm_g"] or g["UseRxLength_g"] or g["MicroDma_g"]
+
+
+def streams(g):
+    return g["IncludeSg_g"] and g["StsCntrlStrm_g"]
+
+
 def both(g):
-    return g["IncludeMm2s_g"] and g["IncludeS2mm_g"] and not g["IncludeSg_g"]
+    return g["IncludeMm2s_g"] and g["IncludeS2mm_g"] and not g["IncludeSg_g"] and not phase_c(g)
 
 
 def dr(g):
-    return not g["IncludeSg_g"]
+    return not g["IncludeSg_g"] and not phase_c(g)
 
 
 def sg(g):
-    return g["IncludeSg_g"]
+    return g["IncludeSg_g"] and not phase_c(g)
 
 
 def channels(g):
@@ -127,7 +145,8 @@ def chunk_bytes(g, prefix):
 def keyhole_configs(g):
     """The SG configurations and the DR configurations default, aw64 and s2mm_only (verification plan, section 2)."""
     key = (g["AddrWidth_g"], g["LengthWidth_g"], g["IncludeMm2s_g"], g["IncludeS2mm_g"], g["ExtRegs_g"])
-    return sg(g) or key in ((32, 14, True, True, True), (64, 20, True, True, True), (32, 14, False, True, True))
+    return sg(g) or (not phase_c(g) and key in ((32, 14, True, True, True), (64, 20, True, True, True),
+                                                 (32, 14, False, True, True)))
 
 
 def files_sg_multi(g, path):
@@ -151,7 +170,31 @@ def files_sg_rate(g, path):
 
 
 def files_sg_ecc(g, path):
-    odma_model.sg_reference(g["AddrWidth_g"], g["LengthWidth_g"], channels(g), reset=False).write(path)
+    if streams(g):
+        odma_model.sg_streams(g["AddrWidth_g"], g["LengthWidth_g"], channels(g), rx=rx(g), reset=False).write(path)
+    else:
+        odma_model.sg_reference(g["AddrWidth_g"], g["LengthWidth_g"], channels(g), reset=False).write(path)
+
+
+def rx(g):
+    return streams(g) and g["UseRxLength_g"] and g["IncludeS2mm_g"]
+
+
+def files_sg_streams(g, path):
+    odma_model.sg_streams(g["AddrWidth_g"], g["LengthWidth_g"], channels(g), rx=rx(g)).write(path)
+
+
+def files_sg_rxlength(g, path):
+    odma_model.sg_rxlength(g["AddrWidth_g"], g["LengthWidth_g"]).write(path)
+
+
+def files_sg_status_halt(g, path):
+    odma_model.sg_status_halt(g["AddrWidth_g"], g["LengthWidth_g"]).write(path)
+
+
+def files_micro(g, path):
+    burst = g["Mm2sMemWidth_g"] // 8 * g["Mm2sBurstBeats_g"]
+    odma_model.micro(g["AddrWidth_g"], g["LengthWidth_g"], sg=g["IncludeSg_g"], burst_bytes=burst).write(path)
 
 
 def files_excluded(g, path):
@@ -170,6 +213,10 @@ TESTS = {
     "test_ecc_data": (lambda g: dr(g) and g["ExtRegs_g"] and min(g["Mm2sStreamWidth_g"], g["S2mmStreamWidth_g"]) >= 16,
                       None),
     "test_configuration": (lambda g: True, None),
+    "test_sg_streams": (streams, files_sg_streams),
+    "test_sg_rxlength": (rx, files_sg_rxlength),
+    "test_sg_status_halt": (lambda g: streams(g) and g["IncludeS2mm_g"], files_sg_status_halt),
+    "test_micro": (lambda g: g["MicroDma_g"] and not g["StsCntrlStrm_g"], files_micro),
     "test_excluded_channel": (lambda g: dr(g) and not (g["IncludeMm2s_g"] and g["IncludeS2mm_g"]), files_excluded),
     "test_sg_reference": (sg, files_sg_reference),
     "test_sg_tail_moves": (sg, files_sg_tail_moves),
@@ -177,7 +224,7 @@ TESTS = {
     "test_sg_errors": (sg, files_sg_errors),
     "test_sg_delay": (sg, files_sg_delay),
     "test_sg_soft_reset": (sg, files_sg_soft_reset),
-    "test_sg_ecc_index": (sg, files_sg_ecc),
+    "test_sg_ecc_index": (lambda g: sg(g) or streams(g), files_sg_ecc),
     "test_sg_multi_buffer": (sg, files_sg_multi),
     "test_keyhole": (keyhole_configs, files_keyhole),
     "test_sg_boundary_rate": (lambda g: sg(g) and g["IncludeS2mm_g"], files_sg_rate),

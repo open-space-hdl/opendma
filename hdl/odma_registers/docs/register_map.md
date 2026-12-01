@@ -69,6 +69,8 @@ Index of a buffer in `ECC_COUNT`, `ECC_INJECT.Buffer` and the ECC ports; indices
 | 7 | S2MM descriptor buffer of the Scatter/Gather engine (olo_ft_fifo_sync) |
 | 8 | Read data buffer of the descriptor port (olo_ft_axi_master_simple) |
 | 9 | Write data buffer of the descriptor port (olo_ft_axi_master_simple) |
+| 10 | MM2S control buffer of the control stream (olo_ft_fifo_sync) |
+| 11 | S2MM status buffer of the status stream (olo_ft_fifo_sync) |
 
 ## Fields
 
@@ -291,8 +293,8 @@ Address 0x108: Configuration of the core.
 | 22:16 | AddrWidth | RO | AddrWidth_g | Address bits of the memory ports |
 | 12:8 | LengthWidth | RO | LengthWidth_g | Bits of the length registers |
 | 5 | MicroDma | RO | MicroDma_g | Micro DMA configuration |
-| 4 | UseRxLength | RO | UseRxLength_g | Receive length taken from the status stream |
-| 3 | StsCntrlStrm | RO | StsCntrlStrm_g | Control and status streams included |
+| 4 | UseRxLength | RO | UseRxLength_g | Receive length of the status stream checked (with the status stream only) |
+| 3 | StsCntrlStrm | RO | StsCntrlStrm_g | Control and status streams included (Scatter/Gather Mode only) |
 | 2 | IncludeS2mm | RO | IncludeS2mm_g | S2MM channel included |
 | 1 | IncludeMm2s | RO | IncludeMm2s_g | MM2S channel included |
 | 0 | IncludeSg | RO | IncludeSg_g | Scatter/Gather Mode included |

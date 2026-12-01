@@ -20,8 +20,9 @@ modes against an AXI memory model and stream models with random back pressure, e
 descriptor port, single and double bit errors injected into every buffer, halts, soft resets and resets at any time.
 Code coverage is closed or every remaining miss is justified ([coverage](docs/coverage.md)). The core has not been
 tested on hardware and has no flight heritage; see [what the levels mean](https://openspacehdl.org/trl/) and the steps
-to the next level in the [roadmap](docs/roadmap.md#technology-readiness). The control and status streams follow in
-phase c.
+to the next level in the [roadmap](docs/roadmap.md#technology-readiness). The control and status streams, the check
+of the receive length and the micro DMA configuration (phase c) are implemented and pass the GHDL regression; their
+QuestaSim regression with code coverage is part of the next release.
 
 ## Documentation
 

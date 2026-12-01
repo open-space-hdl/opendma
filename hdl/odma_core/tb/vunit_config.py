@@ -52,6 +52,10 @@ CONFIGS = {
     "sg_sts_mm2s_only": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "IncludeS2mm_g": False},
     "sg_sts_s2mm_only": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "IncludeMm2s_g": False},
     "dr_sts": {"StsCntrlStrm_g": True, "UseRxLength_g": True, "MicroDma_g": True},
+    # Every function of phase c: the tests of phases a and b run here as well
+        # LengthWidth_g 20: every packet of the tests of phases a and b (up to 16 KB) fits into the receive length
+    "sg_sts_all": {"IncludeSg_g": True, "StsCntrlStrm_g": True, "UseRxLength_g": True, "MicroDma_g": True,
+                   "LengthWidth_g": 20},
     "micro": {"MicroDma_g": True, **channel("Mm2s", 64, 32, 16), **channel("S2mm", 64, 32, 16)},
     "sg_micro": {"IncludeSg_g": True, "MicroDma_g": True, **channel("Mm2s", 64, 32, 16), **channel("S2mm", 64, 32, 16)},
 }
@@ -66,6 +70,11 @@ def streams(g):
     return g["IncludeSg_g"] and g["StsCntrlStrm_g"]
 
 
+def all_c(g):
+    """The configuration with every function of phase c, in which the tests of phases a and b run as well."""
+    return streams(g) and g["UseRxLength_g"] and g["MicroDma_g"]
+
+
 def both(g):
     return g["IncludeMm2s_g"] and g["IncludeS2mm_g"] and not g["IncludeSg_g"] and not phase_c(g)
 
@@ -75,7 +84,7 @@ def dr(g):
 
 
 def sg(g):
-    return g["IncludeSg_g"] and not phase_c(g)
+    return g["IncludeSg_g"] and (not phase_c(g) or all_c(g))
 
 
 def channels(g):

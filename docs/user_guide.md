@@ -268,7 +268,9 @@ as in a vendor configuration in DR mode.
   sets `DMAIntErr` in `S2MM_DMASR` and in the status of the descriptor with `RXEOF`, which has `Cmplt` 0 and the APP
   words, and halts the channel (\[PG021\] Table 17, bit 4). The transferred bytes of the descriptors stay the bytes
   written. The packet is written as it arrives, so the receive length is not needed before the data: the status
-  packet may come at any time also with `UseRxLength_g`.
+  packet may come at any time also with `UseRxLength_g`. APP4 carries at most 2**`LengthWidth_g` - 1 bytes, so
+  with `UseRxLength_g` every packet must be shorter than 2**`LengthWidth_g` bytes; a longer packet never matches and
+  halts the channel with `DMAIntErr`.
 
 ### 5.8 Micro DMA
 
@@ -408,6 +410,7 @@ MM2S join of several buffers costs at most one clock cycle per packet.
 | The stream peers are reset by `Mm2s_RstOut` and `S2mm_RstOut` | A soft reset ends the packets in progress; a peer that continues a packet sends its rest as a new packet |
 | `Rst` only together with the reset of the interconnect and the slaves on `M_AxiMm2s_*`, `M_AxiS2mm_*`, `M_AxiSg_*` and the streams | `Rst` abandons the outstanding AXI transactions of the core; a slave that is not reset would still return their responses. AXI4 resets the master and the slave of an interface together (Arm AMBA AXI Protocol Specification, IHI 0022, section "Reset"). A stop that keeps the buses running is the soft reset (`DMACR.Reset`) or a halt |
 | One clock for all ports | Synchronous configuration; asynchronous stream or memory clocks need FIFOs at the ports (section 3) |
+| With `UseRxLength_g` every packet of the S2MM stream is shorter than 2**`LengthWidth_g` bytes | APP4 carries the receive length in `LengthWidth_g` bits; a longer packet sets `DMAIntErr` (section 5.7) |
 | The control and status stream peers are reset by `Cntrl_RstOut` and `Sts_RstOut`, and the status stream peer sends one status packet per packet of the S2MM stream, in order | A soft reset ends the control and status packets in progress; the status packets pair with the packets of the S2MM stream by their order (section 5.7) |
 | Keyhole buffers aligned to the memory data width | The address bits below the memory width are ignored for FIXED bursts |
 | SG mode: the descriptor memory answers in order (no ID signals) and holds descriptors aligned to 64 bytes | The descriptor port uses one ID; bits 5 to 0 of the descriptor pointers are ignored |
@@ -442,7 +445,8 @@ asynchronous clock configuration.
 
 Each module has a specification, an architecture, a verification plan and a verification report in
 `hdl/<module>/docs/`. The core tests (`odma_core`) execute the programming sequences of a model written from
-\[PG021\] against the assembled core in seven DR and five SG configurations and seven configurations of phase c.
+\[PG021\] against the assembled core in seven DR and five SG configurations and eight configurations of phase c; in the
+one with every function of phase c the tests of DR and SG mode run as well.
 `python run.py` runs the full regression with GHDL, `python lint/synth_check.py` the synthesis check of the generics,
 `python tools/compliance.py --check` the traceability to \[PG021\]. The technology readiness level is stated in the
 README and the roadmap.

@@ -35,6 +35,7 @@ registers; the expected values come from \[PG021\], the specifications and the m
 | `sg_lw8` | `IncludeSg_g` true, the other generics of `lw8` | The shortest length width and 8-bit streams in Scatter/Gather Mode |
 | `sg_mm2s_only` | `IncludeSg_g` true, `IncludeS2mm_g` false | Engine with the MM2S channel only |
 | `sg_s2mm_only` | `IncludeSg_g` true, `IncludeMm2s_g` false | Engine with the S2MM channel only |
+| `sg_sts_all` | `IncludeSg_g`, `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` true, `LengthWidth_g` 20 | Every function of phase c; every packet of the tests (up to 16 KB) fits into the receive length; the tests of Scatter/Gather Mode run here as well, with the stream peers of the harness answering on their own (section 3.1) |
 
 The data buffers hold four bursts. Stream widths stay at or below 256 bits, the limit of the AXI4-Stream VVC; the unit
 benches of the channels simulate the wider streams and every width pair. Each test runs in the configurations its
@@ -48,9 +49,9 @@ function needs:
 | `test_configuration` | all |
 | `test_ecc_data` | `default`, `aw40`, `aw64`, `mm2s_only`, `s2mm_only` (extension window and streams of at least 16 bits, so that the length consequence keeps the number of beats) |
 | `test_excluded_channel` | `mm2s_only`, `s2mm_only` |
-| `test_sg_reference`, `test_sg_tail_moves`, `test_sg_cyclic`, `test_sg_errors`, `test_sg_delay`, `test_sg_soft_reset`, `test_sg_ecc_index`, `test_sg_multi_buffer` | the five SG configurations |
-| `test_sg_boundary_rate`, `test_sg_write_overlap` | the four SG configurations with the S2MM channel |
-| `test_keyhole` | `default`, `aw64`, `s2mm_only` and the five SG configurations |
+| `test_sg_reference`, `test_sg_tail_moves`, `test_sg_cyclic`, `test_sg_errors`, `test_sg_delay`, `test_sg_soft_reset`, `test_sg_ecc_index`, `test_sg_multi_buffer` | the five SG configurations and `sg_sts_all` (`test_sg_ecc_index` there and in the configurations with the streams as in section 3.1) |
+| `test_sg_boundary_rate`, `test_sg_write_overlap` | the four SG configurations with the S2MM channel and `sg_sts_all` |
+| `test_keyhole` | `default`, `aw64`, `s2mm_only`, the five SG configurations and `sg_sts_all` |
 
 The memory model responds SLVERR to reads from 0x4_0000 to 0x4_0FFF and to writes from 0x5_0000 to 0x5_0FFF in
 `test_errors` (the regions `ERR_READ_BASE` and `ERR_WRITE_BASE` of the model), DECERR to reads from 0x4_1000 to 0x4_1FFF
@@ -94,14 +95,18 @@ Configurations of phase c: `sg_sts` (the SG defaults with `StsCntrlStrm_g`), `sg
 length bits, the streams with `UseRxLength_g`), `sg_sts_mm2s_only` and `sg_sts_s2mm_only` (one channel, the streams with
 `UseRxLength_g`, which has no effect without S2MM), `dr_sts` (DR mode with `StsCntrlStrm_g`, `UseRxLength_g` and
 `MicroDma_g` true: the generics have no effect but the configuration word) and `micro`, `sg_micro` (`MicroDma_g` in DR
-and SG mode, 64-bit memory, 32-bit stream, 16-beat bursts). The harness gets an AXI4-Stream VVC on the control stream (a
-slave with random backpressure) and one on the status stream (a master), and monitors that the stream ports of a
-configuration without them keep their idle values. The model writes the APP words into the descriptors and the sequence
-player gets two commands: `C` expects a control packet, `U` sends a status packet. The tests of phases a and b run in
-the configurations without the generics of phase c; in the configurations of phase c run the tests below, TC-CO-07 and,
-with the streams, TC-CO-15. The unit benches of `odma_mm2s`, `odma_s2mm` and `odma_sg` run every test of phases a and b
-also with the functions of phase c. The idle-value monitor of the harness checks the stream ports of every configuration
-without them in every test.
+and SG mode, 64-bit memory, 32-bit stream, 16-beat bursts). `sg_sts_all` has every function of phase c (the SG defaults
+with `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g`, and `LengthWidth_g` 20, so that the packets of 16 KB of
+TC-CO-20 fit into the receive length). The harness gets an AXI4-Stream VVC on the control stream (a slave with random
+backpressure) and one on the status stream (a master), and monitors that the stream ports of a configuration without
+them keep their idle values. The model writes the APP words into the descriptors and the sequence player gets two
+commands: `C` expects a control packet, `U` sends a status packet. The tests of phases a and b run in the configurations
+without the generics of phase c and in `sg_sts_all`, where the harness answers the streams on its own (`PeerAuto`): the
+control stream is always ready, and one status packet follows every packet of the S2MM stream, with APP0 to APP3 0 and
+its bytes in APP4, so that the tests pass unchanged also with the check of the receive length. In the other
+configurations of phase c run the tests below, TC-CO-07 and, with the streams, TC-CO-15. The unit benches of
+`odma_mm2s`, `odma_s2mm` and `odma_sg` run every test of phases a and b also with the functions of phase c. The
+idle-value monitor of the harness checks the stream ports of every configuration without them in every test.
 
 | Test ID | Description | Requirements |
 | --- | --- | --- |

@@ -69,6 +69,9 @@ entity odma_core_th is
         FixedRd     : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, MM2S
         FixedWr     : in    std_logic_vector(63 downto 0) := (others => '0'); -- Address of FIXED bursts, S2MM
         ObsClear    : in    std_logic                     := '0'; -- A change restarts the S2MM stream counters
+        -- '1': the control stream is always ready, and the status stream sends one status packet per packet of the
+        -- S2MM stream (the tests of phases a and b in a configuration with the streams)
+        PeerAuto    : in    std_logic                     := '0';
         Obs         : out   CoreObs_r
     );
 end entity;
@@ -94,6 +97,17 @@ architecture sim of odma_core_th is
     signal T_Ready    : std_logic;
     signal CntrlRst_i : std_logic;
     signal StsRst_i   : std_logic;
+    -- The VVCs of the streams and the automatic status stream peer
+    signal CV_Valid   : std_logic;
+    signal CV_Ready   : std_logic;
+    signal TV_Data    : std_logic_vector(31 downto 0);
+    signal TV_Keep    : std_logic_vector(3 downto 0);
+    signal TV_Last    : std_logic;
+    signal TV_Valid   : std_logic;
+    signal TV_Ready   : std_logic;
+    signal TA_Data    : std_logic_vector(31 downto 0);
+    signal TA_Last    : std_logic;
+    signal TA_Valid   : std_logic;
 
     -- Register port
     signal L_ArAddr  : std_logic_vector(9 downto 0);
@@ -569,7 +583,16 @@ begin
             In_Ready => Mm2s_Ready
         );
 
-    -- Control stream: AXI4-Stream VVC 2 (slave); status stream: AXI4-Stream VVC 3 (master), 32 bits (phase c)
+    -- Control stream: AXI4-Stream VVC 2 (slave); status stream: AXI4-Stream VVC 3 (master), 32 bits (phase c). With
+    -- PeerAuto the control stream is always ready and the automatic peer below drives the status stream
+    CV_Valid <= C_Valid and not PeerAuto;
+    C_Ready  <= '1' when PeerAuto = '1' else CV_Ready;
+    T_Data   <= TA_Data when PeerAuto = '1' else TV_Data;
+    T_Keep   <= "1111" when PeerAuto = '1' else TV_Keep;
+    T_Last   <= TA_Last when PeerAuto = '1' else TV_Last;
+    T_Valid  <= TA_Valid when PeerAuto = '1' else TV_Valid;
+    TV_Ready <= T_Ready and not PeerAuto;
+
     i_axis_cntrl : entity work.odma_tb_axis_slave
         generic map (
             InstanceIdx_g => 2,
@@ -580,8 +603,8 @@ begin
             In_Data  => C_Data,
             In_Keep  => C_Keep,
             In_Last  => C_Last,
-            In_Valid => C_Valid,
-            In_Ready => C_Ready
+            In_Valid => CV_Valid,
+            In_Ready => CV_Ready
         );
 
     i_axis_sts : entity work.odma_tb_axis_master
@@ -591,13 +614,76 @@ begin
         )
         port map (
             Clk       => Clk,
-            Out_Data  => T_Data,
+            Out_Data  => TV_Data,
             Out_User  => open,
-            Out_Keep  => T_Keep,
-            Out_Last  => T_Last,
-            Out_Valid => T_Valid,
-            Out_Ready => T_Ready
+            Out_Keep  => TV_Keep,
+            Out_Last  => TV_Last,
+            Out_Valid => TV_Valid,
+            Out_Ready => TV_Ready
         );
+
+    -- Automatic status stream peer: one status packet per packet accepted at the S2MM stream port, sent after its
+    -- last beat: the flag word, APP0 to APP3 0, APP4 the bytes of the packet (the receive length, PG021 Table 40).
+    -- The reset output of the status stream peer clears it, like the stream port of the core
+    p_sts_auto : process (Clk) is
+        type Lens_t is array (0 to 63) of natural;
+
+        variable Lens_v  : Lens_t;
+        variable Head_v  : natural range 0 to 63 := 0;
+        variable Count_v : natural range 0 to 64 := 0;
+        variable Bytes_v : natural               := 0;
+        variable Word_v  : natural range 0 to 5  := 0;
+    begin
+        if rising_edge(Clk) then
+            -- Word handshake of the status packet at the head
+            if TA_Valid = '1' and T_Ready = '1' and PeerAuto = '1' then
+                if Word_v = 5 then
+                    Word_v  := 0;
+                    Head_v  := (Head_v + 1) mod 64;
+                    Count_v := Count_v - 1;
+                else
+                    Word_v := Word_v + 1;
+                end if;
+            end if;
+            -- Bytes of the packet at the S2MM stream port
+            if S2mm_Valid = '1' and S2mm_Ready = '1' then
+
+                for i in S2mm_Keep'range loop
+                    if S2mm_Keep(i) = '1' then
+                        Bytes_v := Bytes_v + 1;
+                    end if;
+                end loop;
+
+                if S2mm_Last = '1' then
+                    assert Count_v < 64
+                        report "odma_core_th: more than 64 status packets of the automatic peer wait"
+                        severity failure;
+                    Lens_v((Head_v + Count_v) mod 64) := Bytes_v;
+                    Count_v                           := Count_v + 1;
+                    Bytes_v                           := 0;
+                end if;
+            end if;
+            if Rst = '1' or StsRst_i = '1' then
+                Head_v  := 0;
+                Count_v := 0;
+                Bytes_v := 0;
+                Word_v  := 0;
+            end if;
+            -- The next word
+            TA_Valid <= '0';
+            TA_Last  <= '0';
+            TA_Data  <= (others => '0');
+            if Count_v > 0 and PeerAuto = '1' then
+                TA_Valid <= '1';
+                if Word_v = 0 then
+                    TA_Data <= x"50000000";
+                elsif Word_v = 5 then
+                    TA_Data <= std_logic_vector(to_unsigned(Lens_v(Head_v) mod 2 ** LengthWidth_g, 32));
+                    TA_Last <= '1';
+                end if;
+            end if;
+        end if;
+    end process;
 
     -----------------------------------------------------------------------------------------------
     -- Monitor of the AXI4 transactions

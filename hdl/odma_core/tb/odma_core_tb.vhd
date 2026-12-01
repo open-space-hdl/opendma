@@ -169,6 +169,7 @@ architecture sim of odma_core_tb is
     -- Reset outputs of the stream peers and the rising edges of all four (CO-CS-01)
     signal CntrlRstOut : std_logic;
     signal StsRstOut   : std_logic;
+    signal PeerAuto    : std_logic                     := '0';
     signal Mm2sRises   : natural                       := 0;
     signal S2mmRises   : natural                       := 0;
     signal CntrlRises  : natural                       := 0;
@@ -296,6 +297,7 @@ begin
             S2mmRstOut  => S2mmRstOut,
             CntrlRstOut => CntrlRstOut,
             StsRstOut   => StsRstOut,
+            PeerAuto    => PeerAuto,
             PeerBytes   => PeerBytes,
             PeerEmpty   => PeerEmpty,
             FixedRd     => FixedRd,
@@ -564,6 +566,12 @@ begin
         wait for 20 * ClkPeriod_c;
 
         while test_suite loop
+
+            -- The tests of phases a and b in a configuration with the streams: the control stream always ready, one
+            -- status packet per S2MM packet (verification plan, section 3.1); the tests of phase c set it to '0'
+            if Streams_c then
+                PeerAuto <= '1';
+            end if;
 
             if run("test_dr_reference") then
                 log(ID_LOG_HDR, "TC-CO-01 reference DR scenario of the model");
@@ -1055,6 +1063,7 @@ begin
 
             elsif run("test_sg_streams") then
                 log(ID_LOG_HDR, "TC-CO-22 control and status streams with the user application fields");
+                PeerAuto <= '0';
                 -- The control stream peer throttles: TReady low before random words
                 shared_axistream_vvc_config(2).bfm_config.ready_low_at_word_num          := C_MULTIPLE_RANDOM;
                 shared_axistream_vvc_config(2).bfm_config.ready_low_multiple_random_prob := 0.4;
@@ -1065,11 +1074,13 @@ begin
 
             elsif run("test_sg_rxlength") then
                 log(ID_LOG_HDR, "TC-CO-23 the receive length of the status stream");
+                PeerAuto <= '0';
                 scenario("", "receive length");
                 checkStreamResets;
 
             elsif run("test_sg_status_halt") then
                 log(ID_LOG_HDR, "TC-CO-24 status packets after a halt that cuts a packet");
+                PeerAuto <= '0';
                 scenario("", "status packets after a halt");
                 checkStreamResets;
 
@@ -1079,6 +1090,7 @@ begin
 
             elsif run("test_sg_ecc_index") then
                 log(ID_LOG_HDR, "TC-CO-15 FT buffers 6 to 9 of the Scatter/Gather engine");
+                PeerAuto <= '0';
 
                 -- One index at a time: the event is counted at the index of the injection only; with the control and
                 -- status streams also the control buffer (10) and the status buffer (11) (CO-CS-06)

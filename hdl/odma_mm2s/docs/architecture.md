@@ -199,6 +199,6 @@ error in data mode corrupts bits 0 and 1 of APP0 of that control packet.
 
 A control packet leaves the core six clock cycles after its command at the earliest (the buffer and the converter
 register), one word per clock cycle while the peer is ready; the first data beat of the packet needs the read of
-the buffer and comes later. The buffer holds four control packets and the width converter a fifth, so a control
-stream peer that takes control packets later than their data packets stops the channel only when five packets
-wait.
+the buffer and comes later. The buffer holds four control packets and the width converter a fifth (MM-CS-03 asks
+for at least four), so a control stream peer that takes control packets later than their data packets stops the
+channel only when five packets wait.

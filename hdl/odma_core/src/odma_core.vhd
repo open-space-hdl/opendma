@@ -166,21 +166,25 @@ architecture rtl of odma_core is
     constant EccMm2sXfer_c : natural := 4;
     constant EccMm2sResp_c : natural := 5;
     constant EccSgLo_c     : natural := 6;      -- Scatter/Gather engine: 6 to 9
+    constant EccMm2sCtrl_c : natural := 10;     -- MM2S control buffer (phase c)
+    constant EccS2mmSts_c  : natural := 11;     -- S2MM status buffer (phase c)
 
     -- ECC events of the buffers of both channels and of the engine in the order of the extension window; the other
     -- indices 0
     function eccIndex (
-        mm2s : std_logic_vector(2 downto 0);
-        s2mm : std_logic_vector(2 downto 0);
+        mm2s : std_logic_vector(3 downto 0);
+        s2mm : std_logic_vector(3 downto 0);
         sg   : std_logic_vector(3 downto 0)) return std_logic_vector is
         variable Idx_v : std_logic_vector(15 downto 0) := (others => '0');
     begin
         Idx_v(EccMm2sData_c)                  := mm2s(0);
         Idx_v(EccMm2sXfer_c)                  := mm2s(1);
         Idx_v(EccMm2sResp_c)                  := mm2s(2);
+        Idx_v(EccMm2sCtrl_c)                  := mm2s(3);
         Idx_v(EccS2mmData_c)                  := s2mm(0);
         Idx_v(EccS2mmDesc_c)                  := s2mm(1);
         Idx_v(EccS2mmWr_c)                    := s2mm(2);
+        Idx_v(EccS2mmSts_c)                   := s2mm(3);
         Idx_v(EccSgLo_c + 3 downto EccSgLo_c) := sg;
         return Idx_v;
     end function;
@@ -209,9 +213,9 @@ architecture rtl of odma_core is
     signal Mm2s_Run        : std_logic;
     signal Mm2s_Drain      : std_logic;
     signal Mm2s_Stopped    : std_logic;
-    signal Mm2sEcc_Sec     : std_logic_vector(2 downto 0);
-    signal Mm2sEcc_Ded     : std_logic_vector(2 downto 0);
-    signal Mm2sEccInj      : std_logic_vector(2 downto 0);
+    signal Mm2sEcc_Sec     : std_logic_vector(3 downto 0);
+    signal Mm2sEcc_Ded     : std_logic_vector(3 downto 0);
+    signal Mm2sEccInj      : std_logic_vector(3 downto 0);
 
     -- S2MM channel
     signal S2mmCmd_Valid   : std_logic;
@@ -227,9 +231,9 @@ architecture rtl of odma_core is
     signal S2mm_Run        : std_logic;
     signal S2mm_Drain      : std_logic;
     signal S2mm_Stopped    : std_logic;
-    signal S2mmEcc_Sec     : std_logic_vector(2 downto 0);
-    signal S2mmEcc_Ded     : std_logic_vector(2 downto 0);
-    signal S2mmEccInj      : std_logic_vector(2 downto 0);
+    signal S2mmEcc_Sec     : std_logic_vector(3 downto 0);
+    signal S2mmEcc_Ded     : std_logic_vector(3 downto 0);
+    signal S2mmEccInj      : std_logic_vector(3 downto 0);
 
     -- Register interface side of the commands and results (Direct Register Mode) and the stopped levels it sees
     signal RegMm2sCmd_Valid   : std_logic;
@@ -420,8 +424,10 @@ begin
     Ecc_Sec <= eccIndex(Mm2sEcc_Sec, S2mmEcc_Sec, SgEcc_Sec);
     Ecc_Ded <= eccIndex(Mm2sEcc_Ded, S2mmEcc_Ded, SgEcc_Ded);
 
-    Mm2sEccInj <= EccInj_Valid(EccMm2sResp_c) & EccInj_Valid(EccMm2sXfer_c) & EccInj_Valid(EccMm2sData_c);
-    S2mmEccInj <= EccInj_Valid(EccS2mmWr_c) & EccInj_Valid(EccS2mmDesc_c) & EccInj_Valid(EccS2mmData_c);
+    Mm2sEccInj <= EccInj_Valid(EccMm2sCtrl_c) & EccInj_Valid(EccMm2sResp_c) & EccInj_Valid(EccMm2sXfer_c) &
+                  EccInj_Valid(EccMm2sData_c);
+    S2mmEccInj <= EccInj_Valid(EccS2mmSts_c) & EccInj_Valid(EccS2mmWr_c) & EccInj_Valid(EccS2mmDesc_c) &
+                  EccInj_Valid(EccS2mmData_c);
 
     -- *** Direct Register Mode: the register interface issues the commands and takes the results ***
     g_dr : if not IncludeSg_g generate

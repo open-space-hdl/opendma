@@ -36,6 +36,10 @@ along `NXTDESC` to the tail), never from the RTL.
 | `lw8` | 32, 8, true, true | Shortest length, ignored length bits |
 | `mm2s_only` | 32, 14, true, false | S2MM engine not included: idle values, no accesses for it |
 | `s2mm_only` | 48, 16, false, true | MM2S engine not included |
+| `app` | 32, 14, true, true; `App_g` | The user application fields (phase c) |
+| `app_rx_aw64` | 64, 20, true, true; `App_g`, `UseRxLength_g` | The receive length, widest addresses |
+| `app_rx_lw8` | 32, 8, true, true; `App_g`, `UseRxLength_g` | The receive length, shortest length width |
+| `app_rx_s2mm` | 48, 16, false, true; `App_g`, `UseRxLength_g` | The receive length, S2MM only |
 
 The configurations simulate the boundaries of both numeric generics (`AddrWidth_g` 32 and 64, `LengthWidth_g` 8 and
 26) and every combination of the channel generics that the core allows. Every test runs in every configuration
@@ -70,7 +74,7 @@ Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the
 The behaviour of the engine with the real channels (stream join and split, keyhole bursts, halt inside a packet)
 is verified at core level (`odma_core`, requirements CO-SG-01 to CO-SG-12).
 
-### 3.1 Test cases of the requirements of phase c
+### 3.1 Test cases of the user application fields (phase c)
 
 Configurations of phase c (`App_g` true): `app` (32, 14, both channels), `app_rx_aw64` (64, 20, both channels,
 `UseRxLength_g`), `app_rx_lw8` (32, 8, both channels, `UseRxLength_g`, so that a packet of two buffers exceeds the
@@ -120,6 +124,12 @@ MM2S fetch and the AW monitor 6 beats for an S2MM status write with `App_g`, 8 a
 | SG-HA-03 | TC-SG-19 |
 | SG-CY-01 | TC-SG-07, TC-SG-13 |
 | SG-FT-01 | TC-SG-15 |
+| SG-AP-01 | TC-SG-20 |
+| SG-AP-02 | TC-SG-21 |
+| SG-AP-03 | TC-SG-22 |
+| SG-AP-04 | TC-SG-23 |
+| SG-AP-05 | TC-SG-20, TC-SG-21 |
+| SG-AP-06 | TC-SG-21 |
 | SG-ER-04 | TC-SG-18 |
 
 ## 5. Negative tests
@@ -130,6 +140,8 @@ MM2S fetch and the AW monitor 6 beats for an S2MM status write with `App_g`, 8 a
 | Buffer length 0, transfer errors of the channels | TC-SG-08 |
 | SLVERR and DECERR on fetches and status writes | TC-SG-09 |
 | Fetch error while the channel stops at a transfer error | TC-SG-09 |
+| Receive length that differs from the packet (one less, one more, 0, a sum above the length width) | TC-SG-23 |
+| Status packet missing at a status write, at a halt and at a drain | TC-SG-22 |
 | Error in one channel while the other works | TC-SG-10 |
 | Halt and drain with accesses and commands outstanding | TC-SG-11, TC-SG-12 |
 | Drain while a fetched or a stale descriptor waits at the head of the buffer | TC-SG-12 |

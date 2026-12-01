@@ -37,7 +37,8 @@ entity odma_s2mm is
         StreamWidth_g : positive                := 32;
         BurstBeats_g  : positive                := 16;
         BufferBeats_g : positive                := 64;
-        Split_g       : boolean                 := false
+        Split_g       : boolean                 := false;
+        Status_g      : boolean                 := false
     );
     port (
         -- Control Signals
@@ -48,7 +49,7 @@ entity odma_s2mm is
         Cmd_Ready     : out   std_logic;
         Cmd_Addr      : in    std_logic_vector(AddrWidth_g - 1 downto 0);
         Cmd_Length    : in    std_logic_vector(LengthWidth_g - 1 downto 0);
-        Cmd_Keyhole   : in    std_logic                    := '0';
+        Cmd_Keyhole   : in    std_logic                     := '0';
         -- Transfer result
         Res_Valid     : out   std_logic;
         Res_Ready     : in    std_logic;
@@ -66,6 +67,15 @@ entity odma_s2mm is
         S_S2mm_Last   : in    std_logic;
         S_S2mm_Valid  : in    std_logic;
         S_S2mm_Ready  : out   std_logic;
+        -- Status stream and status packets to the descriptor engine (phase c, Status_g)
+        S_Sts_Data    : in    std_logic_vector(31 downto 0) := (others => '0');
+        S_Sts_Keep    : in    std_logic_vector(3 downto 0)  := (others => '0');
+        S_Sts_Last    : in    std_logic                     := '0';
+        S_Sts_Valid   : in    std_logic                     := '0';
+        S_Sts_Ready   : out   std_logic;
+        Sts_Valid     : out   std_logic;
+        Sts_Ready     : in    std_logic                     := '0';
+        Sts_App       : out   std_logic_vector(159 downto 0);
         -- AXI4 write master
         M_Axi_AwAddr  : out   std_logic_vector(AddrWidth_g - 1 downto 0);
         M_Axi_AwLen   : out   std_logic_vector(7 downto 0);
@@ -84,12 +94,12 @@ entity odma_s2mm is
         M_Axi_BResp   : in    std_logic_vector(1 downto 0);
         M_Axi_BValid  : in    std_logic;
         M_Axi_BReady  : out   std_logic;
-        -- FT buffers: 0 data buffer, 1 chunk buffer, 2 write data buffer
-        Ecc_Sec       : out   std_logic_vector(2 downto 0);
-        Ecc_Ded       : out   std_logic_vector(2 downto 0);
-        EccInj_Valid  : in    std_logic_vector(2 downto 0) := (others => '0');
-        EccInj_Double : in    std_logic                    := '0';
-        EccInj_Data   : in    std_logic                    := '0'
+        -- FT buffers: 0 data buffer, 1 chunk buffer, 2 write data buffer, 3 status buffer (Status_g)
+        Ecc_Sec       : out   std_logic_vector(3 downto 0);
+        Ecc_Ded       : out   std_logic_vector(3 downto 0);
+        EccInj_Valid  : in    std_logic_vector(3 downto 0)  := (others => '0');
+        EccInj_Double : in    std_logic                     := '0';
+        EccInj_Data   : in    std_logic                     := '0'
     );
 end entity;
 
@@ -163,6 +173,9 @@ architecture rtl of odma_s2mm is
     signal DataInjFlip  : std_logic_vector(eccCodewordWidth(StreamWidth_g) - 1 downto 0);
     signal DescInjFlip  : std_logic_vector(eccCodewordWidth(DescWidth_c) - 1 downto 0);
     signal WrInjFlip    : std_logic_vector(eccCodewordWidth(StreamWidth_g) - 1 downto 0);
+
+    -- A beat at the S2MM stream port (packet starts for the status stream)
+    signal Port_Beat : std_logic;
 
 begin
 
@@ -371,6 +384,45 @@ begin
     Ecc_Ded(1) <= Desc_OutDed and Desc_OutValid and Desc_OutReady;
     Ecc_Sec(2) <= Wr_EccSec;
     Ecc_Ded(2) <= Wr_EccDed;
+
+    -- *** Status stream (S2-3, phase c) ***
+    Port_Beat <= S_S2mm_Valid and S_S2mm_Ready;
+
+    g_status : if Status_g generate
+
+        i_status : entity work.odma_s2mm_status
+            port map (
+                Clk           => Clk,
+                Rst           => Rst,
+                Run           => Run,
+                Drain         => Drain,
+                Port_Beat     => Port_Beat,
+                Port_Last     => S_S2mm_Last,
+                S_Sts_Data    => S_Sts_Data,
+                S_Sts_Keep    => S_Sts_Keep,
+                S_Sts_Last    => S_Sts_Last,
+                S_Sts_Valid   => S_Sts_Valid,
+                S_Sts_Ready   => S_Sts_Ready,
+                Sts_Valid     => Sts_Valid,
+                Sts_Ready     => Sts_Ready,
+                Sts_App       => Sts_App,
+                Ecc_Sec       => Ecc_Sec(3),
+                Ecc_Ded       => Ecc_Ded(3),
+                EccInj_Valid  => EccInj_Valid(3),
+                EccInj_Double => EccInj_Double,
+                EccInj_Data   => EccInj_Data
+            );
+
+    end generate;
+
+    -- Without the status stream its port is not ready and nothing is offered (S2-SS-06)
+    g_no_status : if not Status_g generate
+        S_Sts_Ready <= '0';
+        Sts_Valid   <= '0';
+        Sts_App     <= (others => '0');
+        Ecc_Sec(3)  <= '0';
+        Ecc_Ded(3)  <= '0';
+    end generate;
 
     -- *** Stopped: no transfer in progress, no write outstanding and no data received before a halt left ***
     Stopped <= WriteIdle;

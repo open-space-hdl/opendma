@@ -9,7 +9,9 @@
 -- Descriptor engine of one channel (SG-1, SG-2): tail pointer handling, descriptor fetch one
 -- descriptor ahead, the descriptor buffer, the checks of a descriptor, transfer commands, the
 -- queue of the issued commands, the status update after each result, the current descriptor
--- pointer, idle, stopped and the events towards the register interface.
+-- pointer, idle, stopped and the events towards the register interface. Phase c (App_g): the
+-- user application fields APP0 to APP4 with the MM2S commands and in the S2MM status writes,
+-- the status packets of the S2MM channel and the check of the receive length (UseRxLength_g).
 --
 -- Documentation: hdl/odma_sg/docs/architecture.md
 
@@ -22,6 +24,7 @@ library ieee;
 
 library olo;
     use olo.olo_ft_pkg_ecc.all;
+    use olo.olo_base_pkg_math.all;
 
 library work;
     use work.odma_pkg.all;
@@ -33,7 +36,9 @@ entity odma_sg_channel is
     generic (
         Mm2s_g        : boolean;
         AddrWidth_g   : positive range 32 to 64;
-        LengthWidth_g : positive range 8 to 26
+        LengthWidth_g : positive range 8 to 26;
+        App_g         : boolean := false;
+        UseRxLength_g : boolean := false
     );
     port (
         -- Control Signals
@@ -62,13 +67,18 @@ entity odma_sg_channel is
         Cmd_Sof         : out   std_logic;
         Cmd_Eof         : out   std_logic;
         Cmd_Keyhole     : out   std_logic;
+        Cmd_App         : out   std_logic_vector(159 downto 0);
         Res_Valid       : in    std_logic;
         Res_Ready       : out   std_logic;
         Res_Bytes       : in    std_logic_vector(LengthWidth_g - 1 downto 0);
         Res_Sof         : in    std_logic;
         Res_Eof         : in    std_logic;
         Res_Err         : in    XferErr_t;
-        -- Descriptor port: fetch (8 words in order, then the end pulse) and status write
+        -- Status packets of the S2MM channel (phase c)
+        Sts_Valid       : in    std_logic                      := '0';
+        Sts_Ready       : out   std_logic;
+        Sts_App         : in    std_logic_vector(159 downto 0) := (others => '0');
+        -- Descriptor port: fetch (8 or 13 words in order, then the end pulse) and status write (1 or 6 words)
         Fetch_Req       : out   std_logic;
         Fetch_Addr      : out   std_logic_vector(AddrWidth_g - 1 downto 0);
         Fetch_Ack       : in    std_logic;
@@ -78,7 +88,7 @@ entity odma_sg_channel is
         Fetch_Err       : in    XferErr_t;
         Upd_Req         : out   std_logic;
         Upd_Addr        : out   std_logic_vector(AddrWidth_g - 1 downto 0);
-        Upd_Data        : out   std_logic_vector(31 downto 0);
+        Upd_Data        : out   std_logic_vector(191 downto 0);
         Upd_Ack         : in    std_logic;
         Upd_End         : in    std_logic;
         Upd_Err         : in    XferErr_t;
@@ -102,20 +112,26 @@ architecture rtl of odma_sg_channel is
     subtype Ptr_t is std_logic_vector(PtrWidth_c - 1 downto 0);
 
     -- Entry of the descriptor buffer, fields from bit 0 upwards (architecture section 6)
-    constant LengthLo_c   : natural  := 0;
-    constant BufferLo_c   : natural  := LengthLo_c + LengthWidth_g;
-    constant AddrLo_c     : natural  := BufferLo_c + AddrWidth_g;
-    constant SofBit_c     : natural  := AddrLo_c + PtrWidth_c;
-    constant EofBit_c     : natural  := SofBit_c + 1;
-    constant StaleBit_c   : natural  := SofBit_c + 2;
-    constant KeyholeBit_c : natural  := SofBit_c + 3;
-    constant EntryWidth_c : positive := SofBit_c + 4;
+    constant LengthLo_c   : natural := 0;
+    constant BufferLo_c   : natural := LengthLo_c + LengthWidth_g;
+    constant AddrLo_c     : natural := BufferLo_c + AddrWidth_g;
+    constant SofBit_c     : natural := AddrLo_c + PtrWidth_c;
+    constant EofBit_c     : natural := SofBit_c + 1;
+    constant StaleBit_c   : natural := SofBit_c + 2;
+    constant KeyholeBit_c : natural := SofBit_c + 3;
+    constant AppLo_c      : natural := SofBit_c + 4;
+    -- Phase c: the user application fields of an MM2S descriptor (architecture section 12)
+    constant AppMm2s_c    : boolean  := Mm2s_g and App_g;
+    constant AppS2mm_c    : boolean  := (not Mm2s_g) and App_g;
+    constant EntryWidth_c : positive := AppLo_c + choose(AppMm2s_c, 160, 0);
+    -- Index of the last word of a fetch: 13 words with the user application fields, otherwise 8
+    constant LastWord_c   : natural := choose(AppMm2s_c, 12, 7);
 
     -- The window of two descriptors keeps the engine one descriptor ahead (SG-FE-04)
     constant Window_c : positive := 2;
 
     type FetchFsm_t is (Idle_s, Request_s, Words_s);
-    type UpdateFsm_t is (Idle_s, Request_s, Wait_s);
+    type UpdateFsm_t is (Idle_s, Claim_s, Request_s, Wait_s);
     type Ptr_a is array (0 to Window_c - 1) of Ptr_t;
 
     type TwoProcess_r is record
@@ -131,11 +147,12 @@ architecture rtl of odma_sg_channel is
         FetchPtr     : Ptr_t;
         FetchCyc     : std_logic;
         FetchKey     : std_logic;
-        WordCnt      : natural range 0 to 7;
+        WordCnt      : natural range 0 to 12;
         NxtWord      : std_logic_vector(63 downto 0);
         BufWord      : std_logic_vector(63 downto 0);
         CtrlWord     : std_logic_vector(31 downto 0);
         Cmplt        : std_logic;
+        AppWord      : std_logic_vector(159 downto 0);
         -- Descriptors in the buffer, issued commands without result (oldest at index 0)
         BufCnt       : unsigned(1 downto 0);
         IssCnt       : unsigned(1 downto 0);
@@ -146,6 +163,8 @@ architecture rtl of odma_sg_channel is
         UpdStatus    : std_logic_vector(31 downto 0);
         UpdEof       : std_logic;
         UpdXfer      : XferErr_t;
+        UpdApp       : std_logic_vector(159 downto 0);
+        PktSum       : unsigned(LengthWidth_g downto 0);
         -- Errors, the not started descriptor of a halt, the halted state (section 4.7)
         ErrStop      : std_logic;
         ErrPtr       : Ptr_t;
@@ -239,6 +258,7 @@ begin
         variable Event_v : boolean;
         variable Ns_v    : boolean;
         variable Iss_v   : unsigned(1 downto 0);
+        variable Sum_v   : unsigned(LengthWidth_g + 1 downto 0);
     begin
         v := r;
 
@@ -321,10 +341,16 @@ begin
                             end if;
                         when 6 => v.CtrlWord := Fetch_Word;
                         when 7 => v.Cmplt := Fetch_Word(31);
+                        -- APP0 to APP4 of an MM2S descriptor (SG-AP-01)
+                        when 8 => v.AppWord(31 downto 0) := Fetch_Word;
+                        when 9 => v.AppWord(63 downto 32) := Fetch_Word;
+                        when 10 => v.AppWord(95 downto 64) := Fetch_Word;
+                        when 11 => v.AppWord(127 downto 96) := Fetch_Word;
+                        when 12 => v.AppWord(159 downto 128) := Fetch_Word;
                         when others => null;
                     end case;
 
-                    if r.WordCnt /= 7 then
+                    if r.WordCnt /= LastWord_c then
                         v.WordCnt := r.WordCnt + 1;
                     end if;
                 end if;
@@ -384,7 +410,25 @@ begin
                 v.UpdStatus := statusWord(Res_Bytes, Res_Sof, Res_Eof, Res_Err);
                 v.UpdEof    := Res_Eof;
                 v.UpdXfer   := Res_Err;
+                v.UpdApp    := (others => '0');
                 v.Update    := Request_s;
+                if AppS2mm_c then
+                    -- Bytes of the packet so far, saturating (architecture section 12.4)
+                    if Res_Sof = '1' then
+                        Sum_v := resize(unsigned(Res_Bytes), Sum_v'length);
+                    else
+                        Sum_v := resize(r.PktSum, Sum_v'length) + unsigned(Res_Bytes);
+                    end if;
+                    if Sum_v(Sum_v'high) = '1' then
+                        v.PktSum := (others => '1');
+                    else
+                        v.PktSum := Sum_v(LengthWidth_g downto 0);
+                    end if;
+                    -- The descriptor with RXEOF takes the status packet of its packet first (SG-AP-02, SG-AP-03)
+                    if Res_Eof = '1' then
+                        v.Update := Claim_s;
+                    end if;
+                end if;
                 if Res_Err /= ErrNone_c then
                     -- No further command; the first error names CURDESC
                     if r.ErrStop = '0' then
@@ -417,6 +461,26 @@ begin
 
             when Idle_s =>
                 null;
+
+            when Claim_s =>
+                if Drain = '1' then
+                    -- No status write and no status packet during a drain (SG-AP-03)
+                    v.Update := Idle_s;
+                elsif Sts_Valid = '1' then
+                    v.UpdApp := Sts_App;
+                    v.Update := Request_s;
+                    -- Receive length in the low bits of APP4 against the bytes of the packet (SG-AP-04)
+                    if UseRxLength_g and
+                       resize(unsigned(Sts_App(128 + LengthWidth_g - 1 downto 128)), LengthWidth_g + 1) /= r.PktSum then
+                        v.UpdStatus(28) := '1';
+                        v.UpdStatus(31) := '0';
+                        v.UpdXfer       := ErrInt_c;
+                        if v.ErrStop = '0' then
+                            v.ErrPtr := r.UpdPtr;
+                        end if;
+                        v.ErrStop := '1';
+                    end if;
+                end if;
 
             when Request_s =>
                 if Upd_Ack = '1' then
@@ -523,11 +587,12 @@ begin
     Cmd_Eof     <= Buf_OutData(EofBit_c);
     Cmd_Keyhole <= Buf_OutData(KeyholeBit_c);
     Res_Ready   <= ResReady;
+    Sts_Ready   <= '1' when r.Update = Claim_s and Drain = '0' else '0';
     Fetch_Req   <= '1' when r.Fetch = Request_s and Run = '1' and Drain = '0' else '0';
     Fetch_Addr  <= r.FetchPtr & "000000";
     Upd_Req     <= '1' when r.Update = Request_s and Drain = '0' else '0';
     Upd_Addr    <= r.UpdPtr & "011100";                       -- STATUS at offset 0x1C
-    Upd_Data    <= r.UpdStatus;
+    Upd_Data    <= r.UpdApp & r.UpdStatus;
 
     -- Stopped: nothing outstanding at the port, and either a drain or a halted channel with an empty buffer, or a
     -- running channel without work (section 8)
@@ -556,6 +621,7 @@ begin
                 r.BufWord      <= (others => '0');
                 r.CtrlWord     <= (others => '0');
                 r.Cmplt        <= '0';
+                r.AppWord      <= (others => '0');
                 r.BufCnt       <= (others => '0');
                 r.IssCnt       <= (others => '0');
                 r.IssPtr       <= (others => (others => '0'));
@@ -564,6 +630,8 @@ begin
                 r.UpdStatus    <= (others => '0');
                 r.UpdEof       <= '0';
                 r.UpdXfer      <= ErrNone_c;
+                r.UpdApp       <= (others => '0');
+                r.PktSum       <= (others => '0');
                 r.ErrStop      <= '0';
                 r.ErrPtr       <= (others => '0');
                 r.StaleHold    <= '0';
@@ -590,6 +658,16 @@ begin
     Buf_InData(EofBit_c)                                         <= r.CtrlWord(26) when Mm2s_g else '0';
     Buf_InData(StaleBit_c)                                       <= r.Cmplt and not r.FetchCyc;
     Buf_InData(KeyholeBit_c)                                     <= r.FetchKey;
+
+    -- Phase c: APP0 to APP4 of an MM2S descriptor in its entry and with its command (SG-AP-01)
+    g_app : if AppMm2s_c generate
+        Buf_InData(AppLo_c + 159 downto AppLo_c) <= r.AppWord;
+        Cmd_App                                  <= Buf_OutData(AppLo_c + 159 downto AppLo_c);
+    end generate;
+
+    g_no_app : if not AppMm2s_c generate
+        Cmd_App <= (others => '0');
+    end generate;
 
     Buf_InValid  <= '1' when r.Fetch = Words_s and Fetch_End = '1' and Fetch_Err = ErrNone_c and Drain = '0' else '0';
     Buf_OutReady <= '1' when (CmdValid = '1' and Cmd_Ready = '1') or r.Halted = '1' else '0';

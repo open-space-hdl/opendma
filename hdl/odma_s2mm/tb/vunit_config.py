@@ -5,7 +5,9 @@
 """VUnit configurations of odma_s2mm_tb (verification plan, section 2): the tests of phase a run in every
 configuration, the tests of Scatter/Gather Mode in the configurations with the stream split (prefix s_); together
 they simulate every memory and stream width, and every stream width with the split. The data buffer
-holds four bursts, the default of the core."""
+holds four bursts, the default of the core. The configurations with the status stream (prefix t_, phase c) have the
+split as well and run every test of the split configurations; the tests of the status stream that need it run only
+there."""
 
 # Name: (MemWidth_g, StreamWidth_g, BurstBeats_g, AddrWidth_g, LengthWidth_g)
 CONFIGS = {
@@ -25,6 +27,10 @@ CONFIGS = {
 # by 4 KB (w1024_s1024)
 SPLIT = ("w64_s8", "w256_s16", "w32_s32", "w128_s64", "w256_s128", "w512_s256", "w512_s512", "w1024_s8",
          "w1024_s1024")
+
+# Configurations with the status stream (phase c) and the tests that run only there
+STATUS = ("w32_s32", "w512_s256")
+STATUS_TESTS = ("test_status_full", "test_status_pairing", "test_status_reset")
 
 # Tests of Scatter/Gather Mode: only with the stream split
 SG_TESTS = ("test_split", "test_split_wait", "test_split_halt", "test_chunk_align")
@@ -47,9 +53,10 @@ def configure(lib):
     tb = lib.test_bench("odma_s2mm_tb")
     # Every test runs in the configurations below; the names of the lists must be tests and configurations
     names = {test.name for test in tb.get_tests()}
-    unknown = (set(SG_TESTS) | set(DR_TESTS) | set(SWEEP)) - names
+    unknown = (set(SG_TESTS) | set(DR_TESTS) | set(SWEEP) | set(STATUS_TESTS)) - names
     assert not unknown, f"odma_s2mm_tb: unknown tests {sorted(unknown)}"
-    assert set(SPLIT) <= set(CONFIGS), f"odma_s2mm_tb: unknown configurations {sorted(set(SPLIT) - set(CONFIGS))}"
+    configs = set(SPLIT) | set(STATUS)
+    assert configs <= set(CONFIGS), f"odma_s2mm_tb: unknown configurations {sorted(configs - set(CONFIGS))}"
     sweep = {c for cfgs in SWEEP.values() for c in cfgs}
     known = set(CONFIGS) | {"s_" + c for c in SPLIT}
     assert sweep <= known, f"odma_s2mm_tb: unknown sweep configurations {sorted(sweep - known)}"
@@ -63,12 +70,14 @@ def configure(lib):
                 "LengthWidth_g": length,
                 "BufferBeats_g": 4 * burst * mem // stream,
             }
-            for split in (False, True):
-                if split and (name not in SPLIT or test.name in DR_TESTS):
+            for split, status in ((False, False), (True, False), (True, True)):
+                if split and test.name in DR_TESTS:
                     continue
-                if test.name in SG_TESTS and not split:
+                if (split and not status and name not in SPLIT) or (status and name not in STATUS):
                     continue
-                cfg = ("s_" if split else "") + name
+                if (test.name in SG_TESTS and not split) or (test.name in STATUS_TESTS and not status):
+                    continue
+                cfg = ("t_" if status else "s_" if split else "") + name
                 if test.name in SWEEP and cfg not in SWEEP[test.name]:
                     continue
-                test.add_config(name=cfg, generics={**generics, "Split_g": split})
+                test.add_config(name=cfg, generics={**generics, "Split_g": split, "Status_g": status})

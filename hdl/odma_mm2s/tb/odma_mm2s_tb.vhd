@@ -6,7 +6,7 @@
 ---------------------------------------------------------------------------------------------------
 -- Description
 ---------------------------------------------------------------------------------------------------
--- VUnit testbench of odma_mm2s: the test cases TC-MM-01 to TC-MM-14 of the verification plan.
+-- VUnit testbench of odma_mm2s: the test cases TC-MM-01 to TC-MM-23 of the verification plan.
 -- Expected stream data is read from the memory model, never taken from the DUT.
 --
 -- Documentation: hdl/odma_mm2s/docs/verification_plan.md
@@ -45,7 +45,8 @@ entity odma_mm2s_tb is
         BurstBeats_g  : positive := 16;
         BufferBeats_g : positive := 64;
         ReadBursts_g  : positive := 6;
-        Join_g        : boolean  := false
+        Join_g        : boolean  := false;
+        Control_g     : boolean  := false
     );
 end entity;
 
@@ -79,6 +80,12 @@ architecture sim of odma_mm2s_tb is
 
     type CmdNat_a is array (0 to MaxCmds_c - 1) of natural;
 
+    -- APP0 to APP4 of the control packets expected (phase c)
+    type App_a is array (0 to 63) of std_logic_vector(159 downto 0);
+
+    -- Flag word of a control packet (interpretation I15)
+    constant Flag_c : std_logic_vector(31 downto 0) := x"A0000000";
+
     -- Error codes of a result
     constant ErrNone_c : std_logic_vector(1 downto 0) := "00";
     constant ErrInt_c  : std_logic_vector(1 downto 0) := "01";
@@ -89,6 +96,20 @@ architecture sim of odma_mm2s_tb is
     function region (k : natural) return Addr_t is
     begin
         return to_unsigned(k * 65536, 64);
+    end function;
+
+    -- APP0 to APP4 of command n: words that differ per command and per word
+    function appOf (n : natural) return std_logic_vector is
+        variable A_v : std_logic_vector(159 downto 0);
+    begin
+
+        for i in 0 to 4 loop
+            A_v(32 * i + 31 downto 32 * i) := std_logic_vector(to_unsigned(n mod 65536, 16)) &
+                                              std_logic_vector(to_unsigned((16 * n + i) mod 65536, 16)) xor
+                                              x"A55A3CC3";
+        end loop;
+
+        return A_v;
     end function;
 
     -- Highest byte address of the address space
@@ -108,23 +129,27 @@ architecture sim of odma_mm2s_tb is
     end function;
 
     signal Clk          : std_logic;
-    signal Cmd_Valid    : std_logic                     := '0';
+    signal Cmd_Valid    : std_logic                      := '0';
     signal Cmd_Ready    : std_logic;
-    signal Cmd_Addr     : std_logic_vector(63 downto 0) := (others => '0');
-    signal Cmd_Length   : natural                       := 0;
-    signal Cmd_Eof      : std_logic                     := '1';
-    signal Cmd_Keyhole  : std_logic                     := '0';
-    signal RstIn        : std_logic                     := '0';
-    signal FixedAddr    : std_logic_vector(63 downto 0) := (others => '0');
-    signal Res_Ready    : std_logic                     := '1';
-    signal ChRun        : std_logic                     := '0';
-    signal ChDrain      : std_logic                     := '0';
+    signal Cmd_Addr     : std_logic_vector(63 downto 0)  := (others => '0');
+    signal Cmd_Length   : natural                        := 0;
+    signal Cmd_Sof      : std_logic                      := '1';
+    signal Cmd_Eof      : std_logic                      := '1';
+    signal Cmd_Keyhole  : std_logic                      := '0';
+    signal Cmd_App      : std_logic_vector(159 downto 0) := (others => '0');
+    signal RstIn        : std_logic                      := '0';
+    signal FixedAddr    : std_logic_vector(63 downto 0)  := (others => '0');
+    signal Res_Ready    : std_logic                      := '1';
+    signal ChRun        : std_logic                      := '0';
+    signal ChDrain      : std_logic                      := '0';
     signal Stopped      : std_logic;
-    signal Ready        : ReadyCfg_r                    := ReadyAlways_c;
-    signal StreamClear  : std_logic                     := '0';
-    signal EccInjValid  : std_logic_vector(2 downto 0)  := "000";
-    signal EccInjDouble : std_logic                     := '0';
-    signal EccInjData   : std_logic                     := '0';
+    signal Ready        : ReadyCfg_r                     := ReadyAlways_c;
+    signal CntrlReady   : ReadyCfg_r                     := ReadyAlways_c;
+    signal CntrlLog     : Cntrl_a;
+    signal StreamClear  : std_logic                      := '0';
+    signal EccInjValid  : std_logic_vector(3 downto 0)   := "0000";
+    signal EccInjDouble : std_logic                      := '0';
+    signal EccInjData   : std_logic                      := '0';
     signal Obs          : Obs_r;
 
 begin
@@ -140,7 +165,8 @@ begin
             BurstBeats_g  => BurstBeats_g,
             BufferBeats_g => BufferBeats_g,
             ReadBursts_g  => ReadBursts_g,
-            Join_g        => Join_g
+            Join_g        => Join_g,
+            Control_g     => Control_g
         )
         port map (
             Clk          => Clk,
@@ -148,19 +174,23 @@ begin
             Cmd_Ready    => Cmd_Ready,
             Cmd_Addr     => Cmd_Addr,
             Cmd_Length   => Cmd_Length,
+            Cmd_Sof      => Cmd_Sof,
             Cmd_Eof      => Cmd_Eof,
             Cmd_Keyhole  => Cmd_Keyhole,
+            Cmd_App      => Cmd_App,
             Res_Ready    => Res_Ready,
             Run          => ChRun,
             Drain        => ChDrain,
             RstIn        => RstIn,
             Stopped      => Stopped,
             Ready        => Ready,
+            CntrlReady   => CntrlReady,
             StreamClear  => StreamClear,
             FixedAddr    => FixedAddr,
             EccInjValid  => EccInjValid,
             EccInjDouble => EccInjDouble,
             EccInjData   => EccInjData,
+            CntrlLog     => CntrlLog,
             Obs          => Obs
         );
 
@@ -172,8 +202,13 @@ begin
         variable Cnt_v      : natural;
         variable Cnt2_v     : natural;
         variable Expected_v : natural  := 0;       -- Packets expected so far
-        variable Sec_v      : Nat3_a;
-        variable Ded_v      : Nat3_a;
+        variable Sec_v      : Nat4_a;
+        variable Ded_v      : Nat4_a;
+        variable C0_v       : natural;
+        variable NCntrl_v   : natural;
+        variable ExpApp_v   : App_a;
+        variable Sof_v      : std_logic;
+        variable Pkt_v      : std_logic_vector(191 downto 0);
         variable Seed1_v    : positive := 3;
         variable Seed2_v    : positive := 77;
         variable Rand_v     : real;
@@ -200,17 +235,43 @@ begin
         procedure sendCmd (
             addr    : Addr_t;
             len     : natural;
-            eof     : std_logic := '1';
-            keyhole : std_logic := '0') is
+            eof     : std_logic                      := '1';
+            keyhole : std_logic                      := '0';
+            sof     : std_logic                      := '1';
+            app     : std_logic_vector(159 downto 0) := (others => '0')) is
         begin
             Cmd_Addr    <= std_logic_vector(addr);
             Cmd_Length  <= len;
             Cmd_Eof     <= eof;
             Cmd_Keyhole <= keyhole;
+            Cmd_Sof     <= sof;
+            Cmd_App     <= app;
             Cmd_Valid   <= '1';
             odmaWaitHighAtEdge(Clk, Cmd_Ready, 1 ms, "command accepted");
             Cmd_Valid   <= '0';
             Cmd_Keyhole <= '0';
+            Cmd_Sof     <= '1';
+        end procedure;
+
+        -- n control packets after the first one c0, with the expected APP words of ExpApp_v from index 0 (MM-CS-02)
+        procedure checkCntrl (
+            c0  : natural;
+            n   : natural;
+            msg : string) is
+        begin
+            if Obs.CntrlCount < c0 + n then
+                wait until Obs.CntrlCount >= c0 + n for 2 ms;
+            end if;
+            check_value(Obs.CntrlCount - c0, n, ERROR, msg & ": control packets");
+
+            for j in 0 to minimum(n, Obs.CntrlCount - c0) - 1 loop
+                Pkt_v := CntrlLog((c0 + j) mod MaxCntrl_c);
+                check_value(Pkt_v(31 downto 0), Flag_c, ERROR, msg & ": flag word of control packet " & to_string(j));
+                check_value(Pkt_v(191 downto 32), ExpApp_v(j), ERROR, msg & ": APP0 to APP4 of control packet " &
+                            to_string(j));
+            end loop;
+
+            check_value(Obs.CntrlErr, 0, ERROR, msg & ": TKeep and TLast of the control stream");
         end procedure;
 
         -- The stream checker expects the bytes of the memory from addr as one buffer of a packet; last: the
@@ -702,9 +763,12 @@ begin
                 Len2_v        := minimum(3 * StreamBytes_c + 1, MaxLen_c);
                 Ready.Percent <= 30;
 
-                for b in 0 to 2 loop
+                for b in 0 to 3 loop
 
-                    for d in 0 to 2 loop
+                    -- The control buffer (b = 3) with Control_g only, with a double error in data mode (d = 3) as well
+                    for d in 0 to 3 loop
+                        next when (b = 3 and not Control_g) or (d = 3 and b /= 3);
+                        C0_v  := Obs.CntrlCount;
                         Sec_v := Obs.EccSec;
                         Ded_v := Obs.EccDed;
                         Res_v := Obs.ResCount;
@@ -718,14 +782,14 @@ begin
                         -- response of the second transfer, which then waits at the output of the buffer while the
                         -- first transfer completes
                         wait until rising_edge(Clk);
-                        EccInjDouble   <= '1' when d = 1 else '0';
-                        EccInjData     <= '1' when d = 2 else '0';
+                        EccInjDouble   <= '1' when d = 1 or d = 3 else '0';
+                        EccInjData     <= '1' when d >= 2 else '0';
                         EccInjValid    <= (others => '0');
                         EccInjValid(b) <= '1';
                         wait until rising_edge(Clk);
                         EccInjValid    <= (others => '0');
                         expect(Addr_v + 512, Len2_v);
-                        sendCmd(Addr_v + 512, Len2_v);
+                        sendCmd(Addr_v + 512, Len2_v, app => appOf(4 * b + d));
                         cycles(200);
                         Ready.Hold     <= '0';
                         streamDone;
@@ -734,9 +798,20 @@ begin
                         checkRes(Res_v + 1, Len2_v, '1', ErrNone_c, "second transfer, buffer " & to_string(b));
                         cycles(4);
 
-                        for i in 0 to 2 loop
-                            Cnt_v  := 1 when i = b and d /= 1 else 0;
-                            Cnt2_v := 1 when i = b and d = 1 else 0;
+                        -- The control packet of the second transfer: a double error in data mode flips bits 0 and 1 of APP0
+                        -- (MM-CS-06)
+                        if Control_g then
+                            ExpApp_v(0) := (others => '0');
+                            ExpApp_v(1) := appOf(4 * b + d);
+                            if b = 3 and d = 3 then
+                                ExpApp_v(1)(1 downto 0) := not ExpApp_v(1)(1 downto 0);
+                            end if;
+                            checkCntrl(C0_v, 2, "buffer " & to_string(b) & ", case " & to_string(d));
+                        end if;
+
+                        for i in 0 to 3 loop
+                            Cnt_v  := 1 when i = b and (d = 0 or d = 2) else 0;
+                            Cnt2_v := 1 when i = b and (d = 1 or d = 3) else 0;
                             check_value(Obs.EccSec(i) - Sec_v(i), Cnt_v, ERROR, "Ecc_Sec of buffer " & to_string(i));
                             check_value(Obs.EccDed(i) - Ded_v(i), Cnt2_v, ERROR, "Ecc_Ded of buffer " & to_string(i));
                         end loop;
@@ -1062,6 +1137,191 @@ begin
                     end loop;
 
                 end loop;
+
+            elsif run("test_control") then
+                log(ID_LOG_HDR, "TC-MM-21 control packets of the commands with the start of packet");
+                Mem_v.fill(0, region(1), 65536, 41);
+                Ready.Percent      <= 60;
+                CntrlReady.Percent <= 40;
+                Res_v              := Obs.ResCount;
+                C0_v               := Obs.CntrlCount;
+                NCntrl_v           := 0;
+                Sent_v             := 0;
+                Checked_v          := 0;
+
+                for p in 0 to 39 loop
+                    -- With Join_g packets of one to three commands, the start of packet on the first; without Join_g
+                    -- every command is a packet, with a random start of packet
+                    N_v := 1;
+                    if Join_g then
+                        rnd(1, 3, N_v);
+                    end if;
+
+                    for c in 0 to N_v - 1 loop
+                        rnd(1, minimum(minimum(3 * BurstBytes_c, MaxLen_c), 1500), Len_v);
+                        rnd(0, 65536 - Len_v, Len2_v);
+                        Addr_v                         := region(1) + Len2_v;
+                        rnd(0, 1, Cnt2_v);
+                        Sof_v                          := '1' when (Join_g and c = 0) or (not Join_g and Cnt2_v = 1) else '0';
+                        Eof_v                          := '1' when c = N_v - 1 else '0';
+                        expect(Addr_v, Len_v, Eof_v = '1');
+                        sendCmd(Addr_v, Len_v, Eof_v, '0', Sof_v, appOf(Sent_v));
+                        ExpLen_v(Sent_v mod MaxCmds_c) := Len_v;
+                        ExpEof_v(Sent_v mod MaxCmds_c) := Eof_v;
+                        if Sof_v = '1' then
+                            ExpApp_v(NCntrl_v) := appOf(Sent_v);
+                            NCntrl_v           := NCntrl_v + 1;
+                        end if;
+                        Sent_v := Sent_v + 1;
+                        checkResults;
+                    end loop;
+
+                end loop;
+
+                streamDone;
+                waitRes(Res_v + Sent_v);
+                checkResults;
+                if Control_g then
+                    checkCntrl(C0_v, NCntrl_v, "control packets of 40 packets");
+                else
+                    -- Without the control stream no control beat (MM-CS-07, the harness alerts on TValid)
+                    check_value(Obs.CntrlCount, C0_v, ERROR, "no control packet without Control_g");
+                end if;
+
+            elsif run("test_control_full") then
+                log(ID_LOG_HDR, "TC-MM-22 a full control buffer stops the commands with the start of packet only");
+                Mem_v.fill(0, region(1), 65536, 43);
+                Len_v           := minimum(2 * BurstBytes_c, MaxLen_c);
+                Res_v           := Obs.ResCount;
+                C0_v            := Obs.CntrlCount;
+                CntrlReady.Hold <= '1';
+
+                -- Five packets with the start of packet (four in the control buffer, one in the width converter): data
+                -- and results do not wait for the control stream
+                for k in 0 to 4 loop
+                    ExpApp_v(k) := appOf(100 + k);
+                    expect(region(1) + k * 4096, Len_v);
+                    sendCmd(region(1) + k * 4096, Len_v, app => appOf(100 + k));
+                end loop;
+
+                streamDone;
+                waitRes(Res_v + 5);
+                cycles(100);
+                check_value(Obs.CntrlCount, C0_v, ERROR, "no control packet while the sink holds TReady low");
+                -- The sixth command with the start of packet is not accepted
+                Cmd_Addr   <= std_logic_vector(region(1) + 6 * 4096);
+                Cmd_Length <= Len_v;
+                Cmd_Eof    <= '1';
+                Cmd_Sof    <= '1';
+                Cmd_App    <= appOf(106);
+                Cmd_Valid  <= '1';
+
+                for i in 1 to 1000 loop
+                    wait until rising_edge(Clk);
+                    check_value(Cmd_Ready, '0', ERROR, "a command with the start of packet waits for the control buffer");
+                end loop;
+
+                Cmd_Valid <= '0';
+                wait until rising_edge(Clk);
+                -- A command without the start of packet passes
+                expect(region(1) + 5 * 4096, Len_v);
+                sendCmd(region(1) + 5 * 4096, Len_v, sof => '0', app => appOf(105));
+                streamDone;
+                waitRes(Res_v + 6);
+                -- The sixth command is accepted once the sink takes a control packet
+                expect(region(1) + 6 * 4096, Len_v);
+                Cmd_Addr        <= std_logic_vector(region(1) + 6 * 4096);
+                Cmd_Length      <= Len_v;
+                Cmd_Sof         <= '1';
+                Cmd_App         <= appOf(106);
+                Cmd_Valid       <= '1';
+                CntrlReady.Hold <= '0';
+                odmaWaitHighAtEdge(Clk, Cmd_Ready, 1 ms, "sixth command with the start of packet accepted");
+                check_value(Obs.CntrlCount > C0_v, true, ERROR, "a control packet left before the sixth command");
+                Cmd_Valid       <= '0';
+                streamDone;
+                waitRes(Res_v + 7);
+                ExpApp_v(5)     := appOf(106);
+                checkCntrl(C0_v, 6, "control packets of the six commands with the start of packet");
+
+            elsif run("test_control_errors") then
+                log(ID_LOG_HDR, "TC-MM-23 control packets of failed transfers, halt and drain");
+                Mem_v.fill(0, region(1), 65536, 45);
+                Len_v := minimum(100, MaxLen_c);
+                Res_v := Obs.ResCount;
+                C0_v  := Obs.CntrlCount;
+                -- Length 0, beyond the top of the address space, SLVERR on a read beat: each gives its control packet
+                ExpApp_v(0) := appOf(200);
+                sendCmd(region(1), 0, app => appOf(200));
+                waitRes(Res_v + 1);
+                checkRes(Res_v, 0, '1', ErrInt_c, "command of length 0");
+                ExpApp_v(1) := appOf(201);
+                sendCmd(topAddr - Len_v + 2, Len_v, app => appOf(201));
+                waitRes(Res_v + 2);
+                checkRes(Res_v + 1, 0, '1', ErrDec_c, "buffer beyond the top");
+                Mem_v.setError(0, 0, region(2), region(2), ErrSlv_c, TbDirRead);
+                Mem_v.fill(0, region(2), Len_v, 46);
+                ExpApp_v(2) := appOf(202);
+                expect(region(2), Len_v);
+                sendCmd(region(2), Len_v, app => appOf(202));
+                streamDone;
+                waitRes(Res_v + 3);
+                checkRes(Res_v + 2, Len_v, '1', ErrSlv_c, "SLVERR on a read beat");
+                Mem_v.clearErrors(0);
+                checkCntrl(C0_v, 3, "control packets of the failed transfers");
+
+                -- Halt with two control packets waiting at a stalled sink: Stopped rises first, both follow
+                C0_v            := Obs.CntrlCount;
+                CntrlReady.Hold <= '1';
+
+                for k in 0 to 1 loop
+                    ExpApp_v(k) := appOf(210 + k);
+                    expect(region(1) + k * 4096, Len_v);
+                    sendCmd(region(1) + k * 4096, Len_v, app => appOf(210 + k));
+                end loop;
+
+                streamDone;
+                waitRes(Res_v + 5);
+                ChRun           <= '0';
+                odmaWaitHigh(Stopped, 1 ms, "Stopped with control packets waiting");
+                cycles(20);
+                check_value(Obs.CntrlCount, C0_v, ERROR, "the control packets still wait after the halt");
+                CntrlReady.Hold <= '0';
+                checkCntrl(C0_v, 2, "control packets sent after the halt");
+                ChRun           <= '1';
+                cycles(2);
+
+                -- Drain with control packets waiting: no control beat; after Rst none remains
+                C0_v            := Obs.CntrlCount;
+                CntrlReady.Hold <= '1';
+
+                for k in 0 to 1 loop
+                    expect(region(1) + k * 4096, Len_v);
+                    sendCmd(region(1) + k * 4096, Len_v, app => appOf(220 + k));
+                end loop;
+
+                streamDone;
+                waitRes(Res_v + 7);
+                ChDrain         <= '1';
+                cycles(2);
+                CntrlReady.Hold <= '0';
+                Cnt_v           := Obs.CntrlBeats;
+                cycles(100);
+                check_value(Obs.CntrlBeats, Cnt_v, ERROR, "no control beat during the drain");
+                RstIn           <= '1';
+                cycles(2);
+                RstIn           <= '0';
+                ChDrain         <= '0';
+                cycles(20);
+                check_value(Obs.CntrlCount, C0_v, ERROR, "no control packet after the reset");
+                ExpApp_v(0)     := appOf(230);
+                expect(region(3), Len_v);
+                Mem_v.fill(0, region(3), Len_v, 47);
+                sendCmd(region(3), Len_v, app => appOf(230));
+                streamDone;
+                checkCntrl(C0_v, 1, "the control packet of the command after the reset");
+                cycles(50);
+                check_value(Obs.CntrlCount, C0_v + 1, ERROR, "exactly one control packet after the reset");
 
             elsif run("test_long_transfer") then
                 log(ID_LOG_HDR, "TC-MM-14 a long transfer with backpressure");

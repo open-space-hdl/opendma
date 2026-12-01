@@ -36,6 +36,7 @@ memory contents, never by the RTL. The AXI4-Stream VVC of UVVM is not used: its 
 | `w1024_s8` | 1024, 8, 2, 32, 8 | Widest ratio, shortest length width |
 | `w1024_s1024` | 1024, 1024, 256, 64, 12 | Widest stream and memory, bursts limited by 4 KB (32 beats) |
 | `j_w64_s8`, `j_w256_s16`, `j_w32_s32`, `j_w128_s64`, `j_w256_s128`, `j_w512_s256`, `j_w512_s512`, `j_w1024_s1024` | as the configuration without `j_`, `Join_g` true | The stream join with every stream width (1 to 128 byte lanes) |
+| `c_w32_s32`, `c_w512_s256` | as the configuration without `c_`, `Join_g` and `Control_g` true | The control stream (phase c) |
 
 Every configuration has a data buffer of four bursts (`BufferBeats_g` = 4 x `BurstBeats_g` x `MemWidth_g` /
 `StreamWidth_g`) and 6 read bursts in flight (`ReadBursts_g`, the default of the core), except `w32_s32_r2` and
@@ -71,7 +72,7 @@ Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the
 | `test_keyhole` (TC-MM-19) | Keyhole commands of 1 byte, one memory word, 16 and 17 memory words and 3.5 bursts at aligned and unaligned addresses, also next to a 4 KB boundary: every AR burst FIXED with at most 16 beats at the address with the bits below the memory width cleared; the address is the FIFO window of the memory model, which returns a different word per beat (the consecutive words of its backing range, PKG-12), so the stream carries those words in order, packed from lane 0, the last beat with the remaining bytes, and an incrementing read would give other bytes; an incrementing command after a keyhole command and the reverse are both correct; a keyhole command at the top of the address space is read | MM-SG-03, MM-IF-01 |
 | `test_join_halt_sweep` (TC-MM-20) | A packet of two commands, the second with and without the end of packet: the first has passed the stream (its result returned, the join holds its last byte), the second is accepted and `Run` falls 0 to 8 clock cycles after its handshake, before and after its entry reaches the stream. Both commands complete, the packet ends with `TLast` on the last byte of the second (its end of packet or the closing beat after the halt), one result each, no further result or packet, `Stopped` rises; the next packet after `Run` rises is complete | MM-HA-01, MM-SG-04 |
 
-### 3.1 Test cases of the requirements of phase c
+### 3.1 Test cases of the control stream (phase c)
 
 Configurations of phase c (`Join_g` and `Control_g` true): `c_w32_s32` and `c_w512_s256`, as the configurations
 without `c_`. The harness gets a control stream sink on `M_Cntrl_*` (ready by default, random backpressure on
@@ -82,7 +83,7 @@ configurations: the data stream, the results and the read bursts are those witho
 | Test ID | Description | Requirements |
 | --- | --- | --- |
 | `test_control` (TC-MM-21) | 40 commands in packets of one to three commands, the start of packet on the first, APP words that differ per command, random backpressure of the control sink: one control packet per command with the start of packet, in the order of the commands, with the word 0xA0000000, APP0 to APP4, `TKeep` "1111" on every beat and `TLast` on the sixth only; the data stream and the results as for the same commands without `Control_g`; without `Control_g` (all other configurations) no control beat and the commands accepted as before | MM-CS-01, MM-CS-02, MM-CS-07 |
-| `test_control_full` (TC-MM-22) | The control sink holds `TReady` low: four commands with the start of packet are accepted and their packets sent with their results; the fifth command with the start of packet is not accepted (`Cmd_Ready` '0' for 1000 clock cycles), a command without the start of packet before it is accepted and transferred; after the sink takes one control packet the fifth command is accepted; all control packets arrive in order | MM-CS-03 |
+| `test_control_full` (TC-MM-22) | The control sink holds `TReady` low: five commands with the start of packet are accepted (four control packets in the control buffer, one in the width converter) and their packets sent with their results; the sixth command with the start of packet is not accepted (`Cmd_Ready` '0' for 1000 clock cycles), a command without the start of packet is accepted and transferred meanwhile; after the sink takes a control packet the sixth command is accepted; all control packets arrive in order | MM-CS-03 |
 | `test_control_errors` (TC-MM-23) | Commands with the start of packet of length 0, beyond the top of the address space and with SLVERR on a read beat: each gives its control packet and its error result; `Run` falls with two control packets waiting at a stalled control sink: `Stopped` rises before they are sent, both follow when the sink takes them; `Drain` rises with control packets waiting: no control beat during the drain; after `Rst` no control packet is sent and the next command with the start of packet gives exactly its own | MM-CS-04, MM-CS-05 |
 | `test_ecc` (TC-MM-13), configurations of phase c | Single and double errors injected into the control buffer (bit 3) in parity and in data mode: the events at bit 3 only, one per control packet with the error, the control packet unchanged except APP0 bits 0 and 1 for a double error in data mode | MM-CS-06 |
 
@@ -113,6 +114,11 @@ configurations: the data stream, the results and the read bursts are those witho
 | MM-SG-02 | TC-MM-17 |
 | MM-SG-03 | TC-MM-19 |
 | MM-SG-04 | TC-MM-18, TC-MM-20 |
+| MM-CS-01, MM-CS-02 | TC-MM-21 |
+| MM-CS-03 | TC-MM-22 |
+| MM-CS-04, MM-CS-05 | TC-MM-23 |
+| MM-CS-06 | TC-MM-13 |
+| MM-CS-07 | TC-MM-21 |
 
 The recovery of the state machines from an illegal state (`when others`, architecture D15) cannot be reached through
 the ports; it is reviewed in the code and listed in the coverage report.
@@ -130,3 +136,5 @@ the ports; it is reviewed in the code and listed in the coverage report.
 | Commands while halted or draining | TC-MM-11, TC-MM-12 |
 | `Rst` during a packet | TC-MM-12 |
 | ECC single and double errors | TC-MM-13 |
+| Control buffer full: a command with the start of packet waits | TC-MM-22 |
+| Control packets of failed transfers, at a halt, a drain and `Rst` | TC-MM-23 |

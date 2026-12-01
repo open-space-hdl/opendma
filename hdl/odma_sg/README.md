@@ -18,7 +18,7 @@ Tests: `python run.py "*odma_sg*"`
 | `src/odma_sg.vhd` | Module top: the channel engines and the descriptor port |
 | `src/odma_sg_channel.vhd` | Descriptor engine of one channel (SG-1, SG-2) with its descriptor buffer |
 | `src/odma_sg_port.vhd` | Descriptor port (SG-3): arbiters and the AXI4 master |
-| `tb/odma_sg_th.vhd` | Harness: clock, DUT, the AXI memory model on the descriptor port, a model of each channel, the monitors |
+| `tb/odma_sg_th.vhd` | Harness: clock, DUT, the AXI memory model on the descriptor port, a model of each channel with the status source of the S2MM channel (phase c), the monitors |
 | `tb/odma_sg_tb.vhd` | VUnit testbench, one `run("test_...")` per test case of the verification plan |
 | `tb/odma_sg_tb_pkg.vhd` | Register side, behaviour of the channel models and the observations of the harness |
 | `tb/vunit_config.py` | VUnit configurations of the generics (verification plan, section 2) |

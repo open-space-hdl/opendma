@@ -85,7 +85,7 @@ packets of several commands, and keyhole reads; and phase c: the control stream 
 | MM-SG-03 | A command with keyhole shall read its buffer with FIXED bursts of at most 16 beats at the command address with the bits below the memory data width cleared; the stream carries the bytes of the successive read beats in order, packed from lane 0 as for an incrementing read of the same number of memory words, the last beat with the remaining bytes of the length. MM-RD-04 does not apply: every beat accesses the memory word at that address, which lies in the address space. | `*_DMACR.Keyhole` |
 | MM-SG-04 | With `Join_g`, when `Run` falls inside a packet of several commands, the channel shall complete the accepted commands as in MM-HA-01 and set `TLast` on the last beat of the last of them, so that the stream peer sees the packet ended early (interpretation M4); `Stopped` shall rise only after the stream peer has accepted that beat. | `*_DMACR.RS` |
 
-### 3.8 Requirements of phase c
+### 3.8 Control stream (MM-3, phase c)
 
 | ID | Requirement | PG021 items |
 | --- | --- | --- |

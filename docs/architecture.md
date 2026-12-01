@@ -26,8 +26,8 @@ The scope is developed in four phases (section 11):
   the errors of the descriptor engine, cyclic descriptor mode, interrupt coalescing (threshold) and the delay timer,
   keyhole transfers (non-incrementing bursts).
 - **Phase c, control and status streams.** The user application fields of the descriptors sent on a control stream
-  (MM2S) and received from a status stream (S2MM), the receive length taken from the status stream; the micro DMA
-  configuration.
+  (MM2S) and received from a status stream (S2MM), the check of the receive length taken from the status stream; the
+  micro DMA configuration (D17 to D20).
 - **Phase d, software on hardware.** The bare-metal and Linux drivers of a processor system operating OpenDMA on a
   target board, as part of a reference system of the family.
 
@@ -118,7 +118,8 @@ raised by a delay timer after the last packet. In cyclic mode the chain is a rin
 is stopped.
 
 Optional control and status streams carry five user application words per packet from an MM2S descriptor to the
-stream peer and from the stream peer into the last S2MM descriptor of a packet.
+stream peer and from the stream peer into the last S2MM descriptor of a packet; the last of these words can carry the
+length of the received packet, which the core then checks.
 
 An error response of the memory, an invalid descriptor or an inconsistent length halts the channel and sets an error
 flag; software recovers with a soft reset.
@@ -189,12 +190,12 @@ the status registers and the interrupt flags from these results.
 | Reset outputs | `Mm2s_RstOut`, `S2mm_RstOut` | a | High-active resets for the stream peers (D8) |
 | ECC interrupt | `Ecc_Irq` | a | Level, high-active: an enabled ECC event of an FT buffer (extension window, D12; with `ExtRegs_g` only) |
 | Descriptor port | `M_AxiSg_*` | b | AXI4 read and write master, 32-bit data |
-| Control stream | `M_Cntrl_*`, `Cntrl_RstOut` | c | AXI4-Stream master, 32-bit data |
-| Status stream | `S_Sts_*`, `Sts_RstOut` | c | AXI4-Stream slave, 32-bit data |
+| Control stream | `M_Cntrl_Data`, `_Keep`, `_Last`, `_Valid`, `_Ready`, `Cntrl_RstOut` | c | AXI4-Stream master, 32-bit data, with `IncludeSg_g`, `StsCntrlStrm_g` and `IncludeMm2s_g` (D17) |
+| Status stream | `S_Sts_Data`, `_Keep`, `_Last`, `_Valid`, `_Ready`, `Sts_RstOut` | c | AXI4-Stream slave, 32-bit data, with `IncludeSg_g`, `StsCntrlStrm_g` and `IncludeS2mm_g` (D18) |
 
-The ports of a channel that a configuration does not include (`IncludeMm2s_g`, `IncludeS2mm_g`, `IncludeSg_g`,
-`StsCntrlStrm_g` false) keep their idle values and ignore their inputs. The AXI4 masters have no ID signals: all
-transactions of a port use the same ID, as \[AXI\] allows for masters without reordering.
+The ports of a channel or stream that a configuration does not include (`IncludeMm2s_g`, `IncludeS2mm_g`,
+`IncludeSg_g`, `StsCntrlStrm_g` false) keep their idle values and ignore their inputs. The AXI4 masters have no ID
+signals: all transactions of a port use the same ID, as \[AXI\] allows for masters without reordering.
 
 ### Generics
 
@@ -223,6 +224,12 @@ false, so that the default configuration is the smallest one (DR mode without co
 instantiation that relies on the defaults keeps its configuration when later phases add functions. A configuration
 taken from a system with the vendor core sets both generics explicitly.
 
+The generics of phase c are accepted in every combination, as the parameters of \[PG021\] Table 44 are: the control
+and status streams exist only in Scatter/Gather Mode (`IncludeSg_g` and `StsCntrlStrm_g`), the check of the receive
+length only with the status stream (`UseRxLength_g` in addition), and `MicroDma_g` does not change the data path
+(D20). In other combinations the generics have no effect; the configuration word of the extension window reads the
+functions the core contains (D12).
+
 ### Architecture decisions
 
 | ID | Decision | Reason |
@@ -243,6 +250,10 @@ taken from a system with the vendor core sets both generics explicitly.
 | D14 | (Phase b) Packets of several descriptors are joined (MM2S, `olo_base_stream_join`) and split (S2MM, `olo_base_stream_split`) on the stream side, in SG mode only, so that buffers of any length and address form one contiguous packet | \[PG021\] Tables 30 and 37 allow any buffer length per descriptor; the memory master delivers each buffer starting in lane 0 (section 8, G10) |
 | D15 | The state machines have a defined recovery state: the `when others` branch leads to it from an illegal state where the synthesis tool implements the state machine safe, and the reset input restarts it from any state. Their registers rely on the TMR of the synthesis tool like all other logic | Same as the other cores of the family |
 | D16 | Registers whose values enter arithmetic, comparisons or conversions, in the core or in the Open Logic entities it drives, are reset; an idle core evaluates no undefined value | Simulation logs of systems with the core stay free of numeric_std metavalue warnings |
+| D17 | (Phase c) With the control stream the engine fetches an MM2S descriptor with its user application fields (13 words). The command of a descriptor with `TXSOF` carries APP0 to APP4 to MM-3, which takes them into an FT buffer when the channel accepts the command and sends them as one control packet: the flag word 0xA0000000, then APP0 to APP4, six beats of 32 bits with all `TKeep` bits set and `TLast` on the last. The data stream never waits for the control stream; a command with `TXSOF` waits until the control buffer has space | \[PG021\] section "AXI Control Stream" (the control data may come before, during or after the data packet, both sides may throttle) and Figure 38 (the flag word); Table 32 (the fields of the start of frame descriptor). Taking the fields with the accepted command gives exactly one control packet per packet that the channel starts, also when it halts |
+| D18 | (Phase c) With the status stream S2-3 takes every status packet into an FT buffer: its words 2 to 6 are APP0 to APP4, the first word (the flag of the stream peer) is not stored. The engine writes the status of every S2MM descriptor together with APP0 to APP4 (one write of six words at offset 0x1C): zeros for a descriptor without `RXEOF`, the next status packet for the descriptor with `RXEOF`, whose status write waits for it. The n-th status packet belongs to the n-th packet that starts at the S2MM stream port; the status packets of packets that a halt cut off or discarded are dropped when the channel starts again | \[PG021\] Tables 39 and 40 and section "AXI Status Stream" (the fields of the end of frame descriptor, zeros in the others, the update of that descriptor when the whole status packet is received). The pairing by the order at the stream port keeps every later packet with its own status packet after a halt |
+| D19 | (Phase c) With `UseRxLength_g` the engine compares bits `LengthWidth_g` - 1 to 0 of APP4 of the status packet with the bytes of the packet written into its buffers (the transferred bytes from the descriptor with `RXSOF` to the one with `RXEOF`). A difference sets `DMAIntErr` in the status of the descriptor with `RXEOF` (`Cmplt` 0) and in `S2MM_DMASR` and halts the channel (D7). The data path does not use the receive length: S2MM writes the packet as it arrives (D5), so the status packet may come at any time before the end of the packet's last buffer is written back | \[PG021\] Table 17 (`DMAIntErr` when the receive length of the status packet does not match the received packet) and Table 40 (the receive length in the low bits of APP4) |
+| D20 | (Phase c) `MicroDma_g` selects the micro DMA configuration for the software: every transfer that \[PG021\] allows in micro mode (at most one burst of bytes, buffers that do not cross a burst boundary or 4 KB) is a transfer of the normal configuration, so software written for micro mode runs unchanged. The data path stays the same; the realignment and the 4 KB split of D2 remain, and the resources follow from the generics of the data buffers and the length width | \[PG021\] section "Customizing and Generating the Core" (micro DMA: lengths of at most one burst, no 4 KB check) and Tables 30, 31, 37 and 38; a reduced data path without realignment would break D2 |
 
 ### Interpretations of the published interface
 
@@ -265,6 +276,11 @@ interpretations that concern them.
 | I12 | Reset outputs | Active-low `*_reset_out_n` (Table 3) | High-active (Open Logic convention), with the same function |
 | I13 | S2MM write error in DR mode | Table 17 sets `DMAIntErr` for any error of the memory write in DR mode, next to the flags of the response | Both are set: `DMAIntErr` and `DMASlvErr` or `DMADecErr` |
 | I14 | EXOKAY response | Tables 7 and 17 name SLVERR and DECERR; EXOKAY is not described | OpenDMA never requests exclusive access, so EXOKAY is a protocol violation of the slave; it counts as SLVERR (`DMASlvErr`, `SGSlvErr`). Observable: an EXOKAY response sets the slave error flag of the access |
+| I15 | Flag word of the control stream | Figure 38 shows the flag 0xA0000000 that the core appends; the text names the control tag 0xA in the four most significant bits for Ethernet | Every control packet starts with the word 0xA0000000 (D17) |
+| I16 | Length of a status packet | Figure 40 shows six words (the flag of the stream peer and APP0 to APP4); other lengths are not described | Words 2 to 6 of a status packet are APP0 to APP4; the APP words of a shorter packet that it does not carry are 0; words after the sixth are discarded up to `TLast`; `TKeep` is not evaluated (whole words) |
+| I17 | Status packets of packets that a halt cut off | Not described (the drivers reset the core after a halt in Scatter/Gather Mode) | The status packets of the packets that started at the S2MM stream port before a halt and have no descriptor with `RXEOF` are dropped when the channel starts again, so the next packet gets its own status packet (D18) |
+| I18 | Receive length that does not match the packet | Table 17: `DMAIntErr`; the bytes written and the status of the descriptor are not described | The packet is written as received, up to the end of the buffers of the chain (P6); the descriptor with `RXEOF` gets the transferred bytes, `RXSOF` and `RXEOF` as received, `DMAIntErr`, `Cmplt` 0 and APP0 to APP4 of the status packet (D19) |
+| I19 | Micro mode | Tables 31 and 38: transferred bytes not updated in micro mode; Table 37: `RXSOF` and `RXEOF` in `S2MM_CONTROL` apply to micro mode | With `MicroDma_g` the transferred bytes are written as in the normal configuration, and the bits 27 and 26 of `S2MM_CONTROL` are ignored: the S2MM stream frames the packets with `TLast` (D20). Software for micro mode programs buffers of the size of its packets, so the result is the same |
 
 ## 7 Building block specifications
 
@@ -286,7 +302,7 @@ built from and the items of the published interface it owns (P1).
 | --- | --- | --- | --- | --- |
 | MM-1 | Read command | Transfer command to the memory master (address, length, keyhole), address wrap check, error collection (SLVERR, DECERR), halt and drain | `olo_ft_axi_master_full` (read side) | `*_DMASR.DMASlvErr`, `*_DMASR.DMADecErr` (MM2S), `MM2S_DMACR.Keyhole`, `FEAT.4K`, `FEAT.BURST`, `FEAT.UNALIGNED` (MM2S) |
 | MM-2 | Stream output | Read data to the MM2S stream: `TKeep` of the last beat, `TLast` at the end of a packet, transfer result when the last beat is accepted; phase b: joining the buffers of a packet (D14) | `olo_base_stream_join` (G10), `olo_base_pl_stage` | `STRM.MM2S`, `DESC.MM2S_CONTROL.TXSOF`, `DESC.MM2S_CONTROL.TXEOF` (stream side) |
-| MM-3 | Control stream (phase c) | Flag word and APP0 to APP4 of the first descriptor of a packet on the control stream | `olo_ft_fifo_sync` | `STRM.CNTRL`, `DESC.MM2S_APP` |
+| MM-3 | Control stream (phase c) | Flag word and APP0 to APP4 of the descriptor with `TXSOF` on the control stream, taken with the accepted command (D17) | `olo_ft_fifo_sync`, `olo_base_wconv_xn2n` | `STRM.CNTRL`, `DESC.MM2S_APP` |
 
 ### 7.3 S2MM channel (module `odma_s2mm`)
 
@@ -294,14 +310,14 @@ built from and the items of the published interface it owns (P1).
 | --- | --- | --- | --- | --- |
 | S2-1 | Chunk former | Stream input, data buffer, cut into chunks (D5), byte count of the last beat, buffer end and overflow (D6), discard up to `TLast`; phase b: split of a packet at the end of each buffer (D14) | `olo_ft_fifo_sync` (data and chunk buffers), `olo_base_stream_split` (G10) | `STRM.S2MM`, `S2MM_DMASR.DMAIntErr` (DR mode) |
 | S2-2 | Write command | Write command per chunk at the running address, address wrap check, transfer result after the write response of its last chunk, error collection, halt and drain | `olo_ft_axi_master_full` (write side) | `*_DMASR.DMASlvErr`, `*_DMASR.DMADecErr` (S2MM), `S2MM_DMACR.Keyhole`, `FEAT.4K`, `FEAT.BURST`, `FEAT.UNALIGNED` (S2MM) |
-| S2-3 | Status stream (phase c) | Reception of the flag word and APP0 to APP4, receive length of APP4 | `olo_ft_fifo_sync` | `STRM.STS`, `STRM.RXLENGTH`, `DESC.S2MM_APP*` |
+| S2-3 | Status stream (phase c) | Reception of the status packets (APP0 to APP4 without the flag word), their pairing with the packets of the S2MM stream port and the drop of the status packets of packets cut off by a halt (D18) | `olo_ft_fifo_sync`, `olo_base_wconv_n2xn` | `STRM.STS`, `DESC.S2MM_APP`, `DESC.S2MM_APP4` |
 
 ### 7.4 Scatter/Gather engine (module `odma_sg`, phase b)
 
 | ID | Block | Responsibility | Open Logic | \[PG021\] items |
 | --- | --- | --- | --- | --- |
 | SG-1 | Descriptor fetch | Per channel: tail pointer mode, fetch and prefetch of descriptors, check of the completed bit (stale descriptor) and of the buffer length, cyclic mode, transfer commands from descriptors | `olo_ft_fifo_sync` (descriptor buffer) | `DESC.NXTDESC*`, `DESC.BUFFER_ADDRESS*`, `DESC.*_CONTROL.*`, `*_DMACR.CyclicBD`, `*_DMASR.SGIntErr`, `*_DMASR.DMAIntErr` (SG mode), `DESCMGMT.TAIL`, `*_CURDESC*`, `*_TAILDESC*` (engine side) |
-| SG-2 | Descriptor update | Status word of every processed descriptor (transferred bytes, start and end of packet, errors, completed), current descriptor pointer | none | `DESC.*_STATUS.*` |
+| SG-2 | Descriptor update | Status word of every processed descriptor (transferred bytes, start and end of packet, errors, completed), current descriptor pointer; phase c: APP0 to APP4 of the S2MM descriptors, check of the receive length (D18, D19) | none | `DESC.*_STATUS.*`, `STRM.RXLENGTH` |
 | SG-3 | Descriptor port | Arbitration of the fetches and updates of both channels on one AXI4 master, its errors | `olo_ft_axi_master_simple`, `olo_base_arb_rr` | `*_DMASR.SGSlvErr`, `*_DMASR.SGDecErr` |
 
 ### 7.5 Core (module `odma_core`)
@@ -320,6 +336,8 @@ built from and the items of the published interface it owns (P1).
 | Descriptor engine control (phase b) | RG-1 to SG-1, SG-1 and SG-2 to RG-1 | Run, drain, `CURDESC`, tail pointer and its triggering write, `CyclicBD`, `Keyhole`; current descriptor pointer, idle, stopped, packet and error events | Levels and events |
 | Interrupt events | RG-1, SG-2 to RG-2 | Packet complete, error | Events |
 | Packet start (phase b) | CO-1 to RG-2 | The first beat of a packet at each stream port, for the delay timer | Events |
+| User application fields (phase c) | SG-1 to MM-3 | APP0 to APP4 of the descriptor, with the MM2S transfer command | With the transfer command |
+| Status packet (phase c) | S2-3 to SG-2 | APP0 to APP4 of the next status packet for the descriptor with `RXEOF` | Valid / ready |
 | ECC events | FT buffers to RG-4 | SEC and DED per buffer | Events |
 | Register bus | RG-1 to RG-4 and the user | Registers of section 6 | AXI4-Lite (`olo_axi_lite_slave`) |
 
@@ -330,6 +348,8 @@ built from and the items of the published interface it owns (P1).
 | `olo_ft_axi_master_full` | MM-1, S2-2 | AXI4 masters with byte-exact unaligned transfers, burst and 4 KB splitting, ECC on the data buffers |
 | `olo_ft_axi_master_simple` | SG-3 | AXI4 master of the descriptor port: bursts of aligned 32-bit words, ECC on the read and write data buffers |
 | `olo_ft_fifo_sync` | MM-1, MM-2, S2-1, SG-1, MM-3, S2-3 | Transfer and response buffers of MM2S, data and chunk buffers of S2MM, descriptor buffer, control and status stream buffers |
+| `olo_base_wconv_xn2n` | MM-3 | The control packet (flag word and APP0 to APP4) as six beats of 32 bits |
+| `olo_base_wconv_n2xn` | S2-3 | The first six words of a status packet as one word |
 | `olo_base_pl_stage` | MM-2, S2-2 | Register stage of the MM2S stream output (DR mode), stage of the S2MM write jobs |
 | `olo_base_stream_join` | MM-2 | Join of the buffers of an MM2S packet in SG mode (G10) |
 | `olo_base_stream_split` | S2-1 | Split of an S2MM packet at the end of every buffer in SG mode (G10) |
@@ -450,7 +470,7 @@ with it is checked once for `MM2S_` and once for `S2MM_`.
 | `*_DMASR.Reserved` | Tables 7, 17, bits 2, 7, 11, 15 | RG-1 |  | a | Unit |
 | `*_DMASR.SGIncld` | Tables 7, 17, bit 3 | RG-1 |  | a | Unit |
 | `MM2S_DMASR.DMAIntErr` | Table 7, bit 4 | SG-1 | RG-1 | b | Unit |
-| `S2MM_DMASR.DMAIntErr` | Table 17, bit 4 | S2-1 | RG-1, SG-1, S2-3 | a | Unit |
+| `S2MM_DMASR.DMAIntErr` | Table 17, bit 4 | S2-1 | RG-1, SG-1, SG-2 | a | Unit |
 | `*_DMASR.DMASlvErr` | Tables 7, 17, bit 5 | MM-1 (MM2S), S2-2 (S2MM) | RG-1 | a | Unit |
 | `*_DMASR.DMADecErr` | Tables 7, 17, bit 6 | MM-1 (MM2S), S2-2 (S2MM) | RG-1 | a | Unit |
 | `*_DMASR.SGIntErr` | Tables 7, 17, bit 8 | SG-1 | RG-1 | b | Unit |
@@ -518,7 +538,7 @@ with it is checked once for `MM2S_` and once for `S2MM_`.
 | `STRM.S2MM` | Section "S2MM Descriptor Settings and AXI Status Stream", Figure 39 (data stream) | S2-1 | S2-2 | a | Unit |
 | `STRM.CNTRL` | Section "AXI Control Stream", Figure 38 | MM-3 |  | c | Unit |
 | `STRM.STS` | Section "AXI Status Stream", Figure 40 | S2-3 |  | c | Unit |
-| `STRM.RXLENGTH` | Section "Customizing and Generating the Core", Use RxLength In Status Stream | S2-3 | S2-1 | c | Unit |
+| `STRM.RXLENGTH` | Section "Customizing and Generating the Core", Use RxLength In Status Stream; Table 17, bit 4 | SG-2 | S2-3 | c | Unit |
 | `IRQ.OUT` | Table 3, interrupt outputs | RG-2 |  | a | Unit |
 | `CLK.SYNC` | Section "Clocking", synchronous mode | CO-1 |  | a | Core |
 | `CLK.ASYNC` | Section "Clocking", asynchronous mode, Table 43 | Out of scope (D1) |  | - | - |
@@ -555,7 +575,9 @@ with it is checked once for `MM2S_` and once for `S2MM_`.
 3. Phase b: in open-logic-ft G1 (FIXED bursts) and G10 (stream join and split); Scatter/Gather engine (SG-1 to
    SG-3), packets of several descriptors, cyclic mode, interrupt coalescing and delay, keyhole. QuestaSim with and
    without coverage for phases a and b together on the Open Logic tag with G1, G5 and G10.
-4. Phase c: control and status streams (MM-3, S2-3), receive length, micro DMA.
+4. Phase c: control and status streams (MM-3, S2-3) with the user application fields in the descriptor engine
+   (SG-1, SG-2), the check of the receive length, the micro DMA configuration (D17 to D20). No change of Open Logic
+   is needed. QuestaSim with code coverage for the release of phase c.
 5. Phase d: synthesis and timing closure on a target board, the drivers of a processor system against the core,
    hardware test report, as part of a reference system of the family.
 

@@ -70,6 +70,25 @@ Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the
 The behaviour of the engine with the real channels (stream join and split, keyhole bursts, halt inside a packet)
 is verified at core level (`odma_core`, requirements CO-SG-01 to CO-SG-12).
 
+### 3.1 Test cases of the requirements of phase c
+
+Configurations of phase c (`App_g` true): `app` (32, 14, both channels), `app_rx_aw64` (64, 20, both channels,
+`UseRxLength_g`), `app_rx_lw8` (32, 8, both channels, `UseRxLength_g`, so that a packet of two buffers exceeds the
+length width) and `app_rx_s2mm` (48, 16, S2MM only, `UseRxLength_g`). The S2MM channel model of the harness gets a
+status source: it offers one status packet per descriptor with `RXEOF` that the engine completes, by default at once
+with APP words that depend on the packet number and the seed, or the packet a test queues, or after a delay the test
+sets. The reference walk of the bench gives every S2MM descriptor with a status write its expected APP words (0
+without `RXEOF`, the status packet with `RXEOF`) and every descriptor without a status write its initial words, so
+that every test of section 3 runs in the configurations of phase c unchanged; the AR monitor expects 13 beats for an
+MM2S fetch and the AW monitor 6 beats for an S2MM status write with `App_g`, 8 and 1 otherwise.
+
+| Test ID | Description | Requirements |
+| --- | --- | --- |
+| `test_app_fetch` (TC-SG-20) | MM2S chains of three and of 12 descriptors with APP words that differ per descriptor: every MM2S fetch is one burst of 13 beats with `App_g` (8 without), every command carries the APP words of its descriptor (0 without `App_g`), S2MM fetches stay 8 beats; in every configuration | SG-AP-01, SG-AP-05 |
+| `test_app_status` (TC-SG-21) | S2MM packets over one to three buffers and packets without bytes, status packets with words that differ per packet: every S2MM status write is one burst of six beats at offset 0x1C with the status word, APP words 0 for the descriptors without `RXEOF` and the words of the status packet for the descriptor with `RXEOF`, one status packet taken per packet in order; MM2S status writes stay one beat; the words 0x34 to 0x3C and every other word of every block unchanged; bits 27 and 26 of `S2MM_CONTROL` set in half of the descriptors without effect; in every configuration (without `App_g`: one beat, no status packet taken) | SG-AP-02, SG-AP-05, SG-AP-06 |
+| `test_app_wait` (TC-SG-22) | The status source holds the status packet of the second packet for 500 clock cycles: no status write of its descriptor with `RXEOF` and no `Pkt` before the packet is offered, the result of the next descriptor waits (`Res_Ready` '0'), the write follows the offer; `Run` falls while the status write waits: `Stopped` stays '0' until the status packet is offered and written, then rises; `Drain` rises while the status write waits: no status write, no status packet taken, `Stopped` rises; in the configurations of phase c | SG-AP-03 |
+| `test_rxlength` (TC-SG-23) | Packets over one to three buffers whose APP4 holds the packet length (bits above `LengthWidth_g` set): they complete; APP4 one less, one more and 0: the descriptor with `RXEOF` gets the bytes, `RXSOF` and `RXEOF`, `DMAIntErr`, `Cmplt` = 0 and the APP words, `ErrValid` with `ErrInt_c` follows the status write, no further command, `CurPtr` = that descriptor; with `app_rx_lw8` a packet of two buffers of 200 bytes whose APP4 holds 144 (400 modulo 256): the sum above 255 does not match; in `app` the same mismatching APP4 completes normally (no check without `UseRxLength_g`) | SG-AP-04 |
+
 ## 4. Requirement coverage
 
 | Requirement | Test cases |

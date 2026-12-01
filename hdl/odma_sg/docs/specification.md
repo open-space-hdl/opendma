@@ -9,8 +9,9 @@ and the errors to the register interface. Both channels share one AXI4 master fo
 port `M_AxiSg_*`).
 
 This specification covers phase b: descriptors of eight words without user application fields, tail pointer mode,
-cyclic mode, packets of several descriptors, keyhole, interrupt coalescing (with `odma_registers`). The user
-application fields (APP0 to APP4, `StsCntrlStrm_g`) follow in phase c. The multichannel mode is out of scope.
+cyclic mode, packets of several descriptors, keyhole, interrupt coalescing (with `odma_registers`); and phase c: the
+user application fields (APP0 to APP4) of the control and status streams and the check of the receive length
+(section 3.9). The multichannel mode is out of scope.
 
 The engine works between `odma_registers` (pointer registers, run and halt, interrupt events) and the channels
 `odma_mm2s` and `odma_s2mm` (the transfer command and result interfaces of the architecture, section 7, "Internal
@@ -24,6 +25,7 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | Descriptor chain in memory | Software (the drivers written for PG021) | Builds a chain of 16-word aligned descriptors linked by `NXTDESC`, the last one pointing back to the first (a ring); clears `Cmplt` of every descriptor it hands to the engine; writes `CURDESC` while the channel is halted, starts the channel, then writes `TAILDESC` (with more than 32 address bits both words, the upper word last); later processes the descriptors with `Cmplt` = 1, clears their status and moves the tail pointer to the last descriptor it prepared. MM2S: one packet is described by the descriptors from `TXSOF` to `TXEOF`; S2MM: the buffers of the chain together hold at least the largest packet. Software reads the status words after the interrupt of a packet |
 | `M_AxiSg_*` | Memory through an AXI4 interconnect | Accepts bursts in any order of ready, answers in order (no IDs), OKAY, SLVERR or DECERR, any latency |
 | Transfer commands and results | `odma_mm2s`, `odma_s2mm` | Accept a command only while running; return one result per command with the transferred bytes, the end of packet (S2MM: the packet ended in this buffer) and the error code; with the stream join and split of gap G10, consecutive commands of one packet form one contiguous packet on the stream |
+| Status packets (phase c) | `odma_s2mm` (S2-3) | Offers APP0 to APP4 of the status packet of the next packet whose descriptor with `RXEOF` the engine writes, in the order of the packets, and holds them until they are taken; a status packet may arrive before or long after its packet |
 | Pointer registers, run, interrupt events | `odma_registers` | Provides `CURDESC` written while halted, the tail pointer writes, `RS`, `CyclicBD`, `Keyhole`, the drain of a soft reset; takes the current descriptor pointer, the error flags, the idle level and the packet completion events |
 
 ## 3. Requirements
@@ -96,6 +98,17 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | --- | --- | --- |
 | SG-ER-04 | The engine error flag of SG-ER-02 shall be `SGSlvErr` for SLVERR and for EXOKAY (interpretation I14) and `SGDecErr` for DECERR. | `*_DMASR.SGSlvErr`, `*_DMASR.SGDecErr` |
 
+### 3.9 Requirements of phase c
+
+| ID | Requirement | PG021 items |
+| --- | --- | --- |
+| SG-AP-01 | With `App_g` an MM2S descriptor shall be read as the words 0x00 to 0x30 of its block (SG-FE-01 and APP0 to APP4) with one burst of 13 beats, and the command of every MM2S descriptor shall carry its APP0 to APP4; S2MM descriptors shall be read as in SG-FE-01. | `DESC.LAYOUT`, `DESC.MM2S_APP` |
+| SG-AP-02 | With `App_g` the status of an S2MM descriptor shall be written with one burst of six words at offset 0x1C: the status word of SG-UP-01 and APP0 to APP4, which are 0 for a descriptor without `RXEOF` and the words of the status packet of its packet for the descriptor with `RXEOF`; MM2S status writes stay one word, and no descriptor word after APP4 (0x34 to 0x3C) shall be written. | `DESC.S2MM_APP`, `DESC.S2MM_APP4` |
+| SG-AP-03 | The status write of the descriptor with `RXEOF` shall wait until `odma_s2mm` offers a status packet and take exactly one; a halt shall wait for it like for any status write (SG-HA-01), a drain shall end the wait without a status write (SG-HA-02) (interpretation SGI-16). | `DESC.S2MM_APP`, `STRM.STS` |
+| SG-AP-04 | With `UseRxLength_g` the engine shall compare bits `LengthWidth_g` - 1 to 0 of APP4 of the status packet with the sum of the transferred bytes of the descriptors of the packet, from the one with `RXSOF` to the one with `RXEOF` (a sum above 2**`LengthWidth_g` - 1 never matches). When they differ, the status of the descriptor with `RXEOF` shall get `DMAIntErr` and `Cmplt` = 0 together with APP0 to APP4, and the engine shall report the internal error of the transfer after the status write and stop issuing commands as after a transfer error (SG-ER-01, interpretation I18); when they are equal, or without `UseRxLength_g`, the descriptor completes as in SG-UP-03. | `STRM.RXLENGTH`, `S2MM_DMASR.DMAIntErr`, `DESC.S2MM_STATUS.DMAIntErr` |
+| SG-AP-05 | Without `App_g` the engine shall read and write the descriptors as in sections 3.2 and 3.4 and take no status packet. | `DESC.LAYOUT` |
+| SG-AP-06 | Bits 27 and 26 of `S2MM_CONTROL` shall have no effect in every configuration, also with the micro DMA configuration of the core (SG-TR-02, interpretation I19). | `DESC.S2MM_CONTROL.RXSOF`, `DESC.S2MM_CONTROL.RXEOF` |
+
 ## 4. Interpretations
 
 | ID | PG021 | OpenDMA |
@@ -115,6 +128,10 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | SGI-14 | Table 38 (`S2MM_STATUS.RXSOF`): the start of packet of a descriptor that receives no byte and no end of packet is not described | A descriptor whose transfer ends without data and without the end of a packet (a buffer length of 0, a buffer beyond the top of the address space) holds no part of a packet: its status has `RXSOF` = 0 and `RXEOF` = 0 (SG-UP-03, `odma_s2mm` S2-SG-02). Observable: the status of an S2MM descriptor with a buffer length of 0 or beyond the top of the address space has `RXSOF` = 0 |
 | SGI-15 | Tables 16 and 17 (`S2MM_DMACR.RS`, `S2MM_DMASR.Halted`, the error flags), Table 38 (`S2MM_STATUS`): which buffers the channel has written when a write error halts it is not described | The S2MM channel accepts the command of the next descriptor while the write responses of the buffer before it are outstanding (SGI-08). When such a response reports an error, the channel writes no further byte into the next buffer, and the next descriptor gets the status of a buffer whose packet the halt after the error cut off, also when its packet ended in it: the bytes written, `RXSOF` as received, `RXEOF` = 0 and `Cmplt` = 1, or no status write when it received no byte (SGI-10, SGI-11, `odma_s2mm` S2-RS-03). No packet completes in it, so no `IOC_Irq` follows `Err_Irq`. When the packet of the failed buffer continues in the next buffer, that buffer can hold bytes of the packet and has `RXSOF` = 0; when the failed buffer ended its packet, it can hold the start of the next packet and has `RXSOF` = 1. Observable: after an S2MM write error, memory beyond the failing buffer can hold bytes of the same or of the next packet in the buffer of the descriptor after the one in `S2MM_CURDESC`, and that descriptor then has `Cmplt` = 1 without `RXEOF` (SG-FE-07, SG-UP-03) |
 | I14 | Tables 7 and 17 (`SGSlvErr`, `SGDecErr`): the flags for SLVERR and DECERR; an EXOKAY response is not described | EXOKAY to an access that did not request exclusive access is a protocol violation of the slave; it counts as a slave error (SG-ER-04). Observable: an EXOKAY response to a descriptor access sets `SGSlvErr` |
+| SGI-16 | Section "AXI Status Stream": the update of the descriptor with `RXEOF` happens when the whole status packet is received; a halt while that update waits is not described | The halt waits for the status packet like for any status write: the channel reports halted once the status of the descriptor with `RXEOF` is written. A soft reset ends the wait without the status write (SG-AP-03). Observable: with a stream peer that sends no status packet, `S2MM_DMASR.Halted` stays 0 after `RS` is written 0 until a soft reset |
+| I17 | The status packets of packets that a halt cut off are not described | Not a function of the engine: `odma_s2mm` drops them (its S2-SS-03), so the engine always takes the status packet of the packet it completes |
+| I18 | Table 17 (`DMAIntErr` for a receive length that does not match the packet); the status of the descriptor is not described | The descriptor with `RXEOF` gets the transferred bytes, `RXSOF` and `RXEOF` as received, `DMAIntErr`, `Cmplt` = 0 and APP0 to APP4 of the status packet; `DMAIntErr` and `Err_Irq` follow after the status write, and the channel halts (SG-AP-04, SGI-12) |
+| I19 | Table 37: `RXSOF` and `RXEOF` of `S2MM_CONTROL` apply to the micro mode | Ignored in every configuration; the stream frames the packets with `TLast` (SG-AP-06) |
 | SGI-12 | Tables 7 and 17 (`IOC_Irq`, `Err_Irq`, the error flags), Tables 31 and 38 (the status words): the order of the status write and the interrupt and error flags is not described | `IOC_Irq` (through the threshold counter) and the error flags of a transfer are set only after the memory has answered the status write of the descriptor, so the status words are in memory when software sees a flag or the interrupt. A failed status write sets `SGSlvErr` or `SGDecErr` instead and raises no `IOC_Irq` for that packet (SG-UP-04, SG-UP-05, SG-ER-01, SG-ER-02) |
 
 ## 5. Error conditions
@@ -127,6 +144,7 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | SLVERR or DECERR of a descriptor access | Response of the descriptor port | `SGSlvErr` or `SGDecErr`, halt (SG-ER-02, SG-ER-04) |
 | S2MM packet larger than the chain up to the tail | No descriptor before the tail | The rest waits at the stream input (SG-TR-04) |
 | Single or double error in an FT buffer | SEC and DED outputs of the buffers | Counted at indices 6 to 9 (SG-FT-01) |
+| Receive length of the status packet differs from the packet (`UseRxLength_g`) | Sum of the transferred bytes of the packet against APP4 | `DMAIntErr` in the status (`Cmplt` 0) and in `DMASR`, halt (SG-AP-04) |
 
 ## 6. Configuration parameters
 
@@ -135,3 +153,5 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | `IncludeMm2s_g`, `IncludeS2mm_g` | boolean | Channels with a descriptor engine |
 | `AddrWidth_g` | 32 to 64 | Address bits of the descriptor pointers, buffer addresses and the descriptor port |
 | `LengthWidth_g` | 8 to 26 | Bits of the buffer lengths and transferred bytes |
+| `App_g` | boolean, default false | Phase c: the user application fields of the control and status streams (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) |
+| `UseRxLength_g` | boolean, default false | Phase c: the check of the receive length (with `App_g`; the core sets it to `UseRxLength_g`) |

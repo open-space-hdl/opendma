@@ -29,9 +29,8 @@ Closure rules:
 
 ## 2. Result
 
-The complete regression of 1048 tests on commit ad726b1 with Open Logic 4.7.0-ft.10 passes in QuestaSim, as in GHDL:
-with code coverage (2 h 29 min) and in the optimised run without it (2 h 13 min), both started on 2026-10-20. The merged
-result over all tests:
+The complete regression of 1048 tests on commit d045c72 with Open Logic 4.8.0-ft.2 passes in QuestaSim with code
+coverage (3 h 19 min, started on 2026-12-02), as in GHDL. The merged result over all tests:
 
 | File | Statements | Branches | FSM states | FSM transitions | Conditions | Expressions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -49,9 +48,9 @@ result over all tests:
 | `odma_s2mm_pkg.vhd` | 10 / 10 | 2 / 2 |  |  | 2 / 2 |  |
 | `odma_s2mm_write.vhd` | 155 / 155 | **131 / 132** | **4 / 10** | **5 / 25** | **68 / 73** | **5 / 8** |
 | `odma_sg.vhd` | 41 / 41 |  |  |  |  | 2 / 2 |
-| `odma_sg_channel.vhd` | 183 / 183 | 127 / 127 |  |  | 67 / 67 | 18 / 18 |
+| `odma_sg_channel.vhd` | 183 / 183 | 127 / 127 |  |  | 69 / 69 | 18 / 18 |
 | `odma_sg_port.vhd` | 79 / 79 | 51 / 51 | **4 / 6** | **4 / 8** | **23 / 30** | **12 / 16** |
-| Total | 1190 / 1190 (100.0 %) | 676 / 677 (99.9 %) | 20 / 28 (71.4 %) | 26 / 50 (52.0 %) | 325 / 347 (93.7 %) | 124 / 144 (86.1 %) |
+| Total | 1190 / 1190 (100.0 %) | 676 / 677 (99.9 %) | 20 / 28 (71.4 %) | 26 / 50 (52.0 %) | 327 / 349 (93.7 %) | 124 / 144 (86.1 %) |
 
 Bold marks a metric with misses; section 4 gives the reason for each of them. The totals of the state machines contain
 the two machines of section 4.1.

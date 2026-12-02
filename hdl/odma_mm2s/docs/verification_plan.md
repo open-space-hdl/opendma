@@ -45,7 +45,8 @@ width, and every stream width with the join. The tests of phase a run in every c
 show that the join passes packets of one command unchanged); the tests of Scatter/Gather Mode (TC-MM-16 to TC-MM-18
 and TC-MM-20) run in the `j_` configurations; lengths are limited to 2**`LengthWidth_g` - 1.
 
-Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batches of phases a and b.
+Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full regression once, with code
+coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 

@@ -1220,6 +1220,41 @@ begin
 
                 end loop;
 
+                -- The status buffer: a single and a double error in an entry that waits at the output while the
+                -- receiver takes nothing give no event while it waits and one event when it is taken
+                if Status_g then
+
+                    for d in 0 to 1 loop
+                        C0_v           := Obs.StsCount;
+                        Sec_v          := Obs.EccSec;
+                        Ded_v          := Obs.EccDed;
+                        StsRx.Hold     <= '1';
+                        wait until rising_edge(Clk);
+                        EccInjDouble   <= '1' when d = 1 else '0';
+                        EccInjData     <= '0';
+                        EccInjValid    <= (others => '0');
+                        EccInjValid(3) <= '1';
+                        wait until rising_edge(Clk);
+                        EccInjValid    <= (others => '0');
+                        ExpSts_v(0)    := stsApp(60 + d, 6);
+                        sendSts(60 + d, 6);
+                        cycles(100);
+                        check_value(Obs.EccSec(3) - Sec_v(3), 0, ERROR, "no Ecc_Sec while the entry waits, case " &
+                                    to_string(d));
+                        check_value(Obs.EccDed(3) - Ded_v(3), 0, ERROR, "no Ecc_Ded while the entry waits, case " &
+                                    to_string(d));
+                        StsRx.Hold     <= '0';
+                        checkSts(C0_v, 1, "waiting entry, case " & to_string(d));
+                        cycles(4);
+                        Cnt_v          := 1 when d = 0 else 0;
+                        check_value(Obs.EccSec(3) - Sec_v(3), Cnt_v, ERROR, "Ecc_Sec of the taken entry, case " &
+                                    to_string(d));
+                        check_value(Obs.EccDed(3) - Ded_v(3), 1 - Cnt_v, ERROR, "Ecc_Ded of the taken entry, case " &
+                                    to_string(d));
+                    end loop;
+
+                end if;
+
             elsif run("test_status_stream") then
                 log(ID_LOG_HDR, "TC-S2-29 status packets of every length on the status output");
                 if not Status_g then
@@ -1284,6 +1319,32 @@ begin
                 ExpSts_v(6) := stsApp(106, 6);
                 sendSts(106, 6);
                 checkSts(C0_v, 7, "status packets after the full buffer");
+
+                -- A packet of eight words whose first six words take the last entry of the buffer: its last two words
+                -- are dropped while the buffer is full (S2-SS-02), so two more packets still fit into the width
+                -- converter, and the next one waits
+                StsRx.Hold <= '1';
+                C0_v       := Obs.StsCount;
+
+                for p in 0 to 5 loop
+                    N_v         := 8 when p = 3 else 6;
+                    ExpSts_v(p) := stsApp(110 + p, N_v);
+                    sendSts(110 + p, N_v);
+                end loop;
+
+                StsData  <= stsWord(116, 0);
+                StsValid <= '1';
+
+                for i in 1 to 200 loop
+                    wait until rising_edge(Clk);
+                    check_value(StsReady, '0', ERROR, "status stream not ready with buffer and converter full");
+                end loop;
+
+                StsValid    <= '0';
+                StsRx.Hold  <= '0';
+                ExpSts_v(6) := stsApp(116, 6);
+                sendSts(116, 6);
+                checkSts(C0_v, 7, "status packets with a long packet at the full buffer");
 
             elsif run("test_status_pairing") then
                 log(ID_LOG_HDR, "TC-S2-31 status packets of packets cut by a halt are dropped at the start");

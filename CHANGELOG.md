@@ -4,6 +4,27 @@ The notable changes of OpenDMA. The versions follow semantic versioning: 0.y.z w
 version for an incompatible change of ports, generics or the register map, a minor version for a feature and a patch
 version for a fix.
 
+## [0.2.2] - 2026-12-02
+
+A fix of the Scatter/Gather engine. No port, generic or register changes. Technology readiness level 3 for Direct
+Register Mode and Scatter/Gather Mode, unchanged.
+
+### Fixed
+
+- `CURDESC` after a halt: when the last fetch of a channel ended while `RS` was 0 and after the last transfer and its
+  status write, the engine reported halted before the fetched descriptor reached the output of its buffer, and
+  `CURDESC` held the next descriptor instead of the fetched one. A restart from `CURDESC` without a soft reset then
+  skipped a descriptor that was never started. The halt now waits until the fetched descriptor is at the buffer
+  output (`odma_sg`, architecture section 4.7). Affected: 0.1.0 to 0.2.1. A soft reset before the restart, as the
+  drivers do, avoids it. TC-SG-11 halts in this window in every configuration of `odma_sg_tb`.
+
+### Verification
+
+- The full GHDL regression of 1048 tests in the CI of the release pull request (run 46774135321) and the full QuestaSim
+  regression with code coverage on d045c72 pass. Code coverage (merged over all tests): statements 1190 of 1190,
+  branches 676 of 677, conditions 327 of 349, expressions 124 of 144; the misses are those of 0.2.0 and keep their
+  justification in `docs/coverage.md`.
+
 ## [0.2.1] - 2026-11-18
 
 Open Logic 4.8.0-ft.2. No port, generic, register or behaviour of OpenDMA changes. Technology readiness level 3 for

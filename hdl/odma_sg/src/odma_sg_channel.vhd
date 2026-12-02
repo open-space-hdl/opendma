@@ -477,8 +477,10 @@ begin
             v.Pkt          := '0';
         end if;
 
-        -- *** Halt: nothing outstanding once Run is '0' (section 4.7) ***
-        if Run = '0' and r.Fetch = Idle_s and r.IssCnt = 0 and r.Update = Idle_s then
+        -- *** Halt: nothing outstanding once Run is '0', and a descriptor written into the buffer at its output, so
+        -- that CurPtr is loaded with it before it is frozen (section 4.7) ***
+        if Run = '0' and r.Fetch = Idle_s and r.IssCnt = 0 and r.Update = Idle_s and
+           (r.BufCnt = 0 or Buf_OutValid = '1') then
             v.Halted := '1';
         end if;
 

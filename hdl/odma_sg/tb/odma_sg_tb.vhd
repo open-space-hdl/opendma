@@ -1401,6 +1401,42 @@ begin
                     end if;
                 end loop;
 
+                -- A fetch that ends while Run is '0' after the last result and its status write: the fetch of D1 is
+                -- answered 300 clock cycles after its request, D0 and its status write at once. The halt waits until
+                -- D1 is at the output of the descriptor buffer, CURDESC is D1, and a restart from CURDESC continues
+                -- with D1 (no descriptor skipped)
+                for ch in 0 to 1 loop
+                    if Incl_c(ch) then
+                        resetAll;
+                        chain(ch, 4);
+                        Mem_v.setLatency(MemSg_c, 0);
+                        start(ch, descAddr(ch, 0));
+                        tail(ch, descAddr(ch, 3));
+                        odmaWaitAtLeast(Obs.ArCount, ArBase_v + 1, 10 us, "fetch of D0");
+                        Mem_v.setLatency(MemSg_c, 300);
+                        odmaWaitAtLeast(Obs.ArCount, ArBase_v + 2, 10 us, "fetch of D1");
+                        Mem_v.setLatency(MemSg_c, 0);
+                        waitWrites(1, "status of D0 written before the data of D1");
+                        check_value(Obs.ArCount - ArBase_v, 2, ERROR, "the fetch of D1 outstanding");
+                        wait until rising_edge(Clk);
+                        Reg(ch).Run <= '0';
+                        waitStopped(ch, "halt while the fetch of D1 ends");
+                        check_value(Obs.CmdCount(ch) - CmdBase_v(ch), 1, ERROR, "D1 not issued");
+                        checkDesc(ch, 1, false, Img_v(ch)(1)(7), "D1 keeps its status");
+                        check_value(Obs.CurPtr(ch), descAddr(ch, 1), ERROR, "CURDESC at D1, fetched and not started",
+                                    C_TB_SCOPE_DEFAULT, HEX);
+                        start(ch, Obs.CurPtr(ch));
+                        tail(ch, descAddr(ch, 3));
+                        waitIdle(ch, "restart from CURDESC");
+                        waitCmds(ch, 4, "restart from CURDESC");
+
+                        for k in 0 to 3 loop
+                            checkCmd(ch, k, k, "restart from CURDESC");
+                        end loop;
+
+                    end if;
+                end loop;
+
                 -- Both channels: Run of S2MM falls while its fetch waits for the descriptor port, which serves the fetch
                 -- of MM2S (memory latency 200 clock cycles): the request is withdrawn, nothing is fetched or issued for
                 -- S2MM, and MM2S completes its chain

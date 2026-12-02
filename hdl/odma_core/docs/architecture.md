@@ -83,7 +83,7 @@ flag `Res_Sof` of `odma_s2mm` (S2-SG-02).
 
 The channels and the engine report their ECC events in their own bit order; `odma_core` maps them to the indices of
 the extension window (`odma_registers` architecture, section 8) with the constants `EccMm2sData_c` to
-`EccMm2sResp_c`, `EccSgLo_c` and the function `eccIndex`:
+`EccMm2sResp_c`, `EccSgLo_c`, `EccMm2sCtrl_c`, `EccS2mmSts_c` and the function `eccIndex`:
 
 | Index | Module bit | Buffer |
 | --- | --- | --- |
@@ -97,7 +97,9 @@ the extension window (`odma_registers` architecture, section 8) with the constan
 | 7 | engine bit 1 | S2MM descriptor buffer (`IncludeSg_g`) |
 | 8 | engine bit 2 | Read data buffer of the descriptor port, `olo_ft_axi_master_simple` (`IncludeSg_g`) |
 | 9 | engine bit 3 | Write data buffer of the descriptor port, `olo_ft_axi_master_simple` (`IncludeSg_g`) |
-| 10 to 15 | none | '0' (reserved) |
+| 10 | MM2S bit 3 | MM2S control buffer (`IncludeSg_g` and `StsCntrlStrm_g`) |
+| 11 | S2MM bit 3 | S2MM status buffer (`IncludeSg_g` and `StsCntrlStrm_g`) |
+| 12 to 15 | none | '0' (reserved) |
 
 The injection strobes take the same map in the opposite direction; `EccInj_Double` and `EccInj_Data` go to both
 channels and to the engine.
@@ -145,8 +147,6 @@ Assertions of severity failure stop the elaboration of an inconsistent configura
 | --- | --- |
 | `coreConfigError` of `odma_pkg` (address and length width, power-of-two widths, stream not wider than the memory, burst sizes, buffers of at least two bursts, MM2S read bursts in flight) | The prefix `odma_core:` followed by the message of the function, which names the generic |
 | `IncludeMm2s_g` or `IncludeS2mm_g` | `IncludeMm2s_g or IncludeS2mm_g must be true` |
-| not `StsCntrlStrm_g` and not `UseRxLength_g` | `StsCntrlStrm_g and UseRxLength_g must be false, the control and status streams are not implemented` |
-| not `MicroDma_g` | `MicroDma_g must be false, the micro DMA configuration is not implemented` |
 
 `lint/synth_check.py` elaborates and synthesises the core in its boundary configurations, in DR mode and in SG mode,
 and checks that each inconsistent configuration stops with its message.

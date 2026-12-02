@@ -2,29 +2,27 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774163860 on commit d42aaec (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_core_tb`, and
 `python lint/synth_check.py -j 4` in the same run.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of `odma_core_tb` of release 0.2.0
-on commit ad726b1 with Open Logic 4.7.0-ft.10 (sources and testbenches as in fee4598), with code coverage and in the
-optimised run without it, and all of them passed; the code coverage of the core is in `docs/coverage.md`.
-
-The test end changed after this run (`odmaTestEnd`, see the verification report of `odma_pkg`); the tests of this bench
-expect no alerts, so their results are unchanged.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of phases a and b of
+`odma_core_tb` in release 0.2.0 (commit ad726b1, Open Logic 4.7.0-ft.10), with code coverage and in the optimised run
+without it, and all of them passed; the code coverage of the core is in `docs/coverage.md`. The tests of phase c run in
+QuestaSim with the release that contains them.
 
 | Testbench or check | Tests | Passed |
 | --- | --- | --- |
-| `odma_core_tb` | 104 (20 test cases in the configurations of verification plan section 2: 9 in the DR, 10 in the SG configurations, TC-CO-19 in both) | 104 |
-| `lint/synth_check.py` (TC-CO-09) | 34 (25 configurations synthesised, 7 of them in SG mode; 9 inconsistent ones rejected) | 34 |
+| `odma_core_tb` | 141 (24 test cases in the configurations of verification plan sections 2 and 3.1: 9 in the DR, 10 in the SG configurations, TC-CO-19 in both, TC-CO-22 to TC-CO-25 in the configurations of phase c; the 10 tests of SG mode also in `sg_sts_all`) | 141 |
+| `lint/synth_check.py` (TC-CO-09) | 40 (34 configurations synthesised, 7 of them in SG mode and 9 of phase c; 6 inconsistent ones rejected) | 40 |
 
 Pause per S2MM buffer boundary and rate (TC-CO-20, two packets of 16 KB, a stream without gaps, write response
 latency 0 / 50 / 100 clock cycles, buffers at multiples of 64 bytes unless stated):
 
 | Configuration | Pause per buffer boundary | Beats per clock cycle, 1 KB buffers | Beats per clock cycle, 4 KB buffers | Beats per clock cycle, 4 KB buffers at unaligned addresses | Cycles per KB added by unaligned buffers |
 | --- | --- | --- | --- | --- | --- |
-| `sg`, `sg_s2mm_only` (32 / 32 bits, 16 beats) | 1 / 1 / 1 | 0.94 / 0.94 / 0.94 | 0.95 / 0.95 / 0.95 | 0.90 / 0.90 / 0.54 | 14 / 14 / 207 |
+| `sg`, `sg_s2mm_only`, `sg_sts_all` (32 / 32 bits, 16 beats; `sg_sts_all` with the streams, descriptors of 13 words and status writes of 6 words) | 1 / 1 / 1 | 0.94 / 0.94 / 0.94 | 0.95 / 0.95 / 0.95 | 0.90 / 0.90 / 0.54 | 14 / 14 / 207 |
 | `sg_aw64` (512 / 256 bits, 4 beats) | 6 / 38 / 51 | 0.71 / 0.47 / 0.34 | 0.80 / 0.80 / 0.59 | 0.68 / 0.56 / 0.31 | 7 / 16 / 49 |
 | `sg_lw8` (64 / 8 bits, 2 beats; buffers of at most 255 bytes, so no boundary figure) | - | 0.94 / 0.94 / 0.94 | 0.94 / 0.94 / 0.94 | 0.94 / 0.94 / 0.94 | -3 / -4 / -4 |
 
@@ -69,6 +67,11 @@ Findings of the verification:
 | The first TC-CO-20 figures (69 clock cycles per boundary) mixed in a second effect: a chunk at an address that is not a multiple of the memory word covers one word more than a burst and is written as two bursts, and the runs with 1 KB and 4 KB buffers had different shares of such buffers. The buffers of the two runs also overlapped | TC-CO-20 places its buffers at multiples of 64 bytes in a region per buffer length and measures unaligned 4 KB buffers separately; the user guide (section 7) gives both effects. The chunk plan of `odma_s2mm` (S2-ST-04) removes the second effect for buffers at a multiple of the stream width (0 instead of 240 clock cycles more per KB with 64 / 8 bits) |
 | A first chunk plan of `odma_s2mm` that also shortened the first chunk of buffers at a multiple of the memory word raised the pause per buffer boundary of `sg_aw64` from 1 to 8 clock cycles: the TC-CO-20 buffers lie at multiples of 64 bytes, one memory word at 512 bits, below the burst size of 256 bytes | At a multiple of the memory word the chunks keep their full size (`odma_s2mm` S2-ST-04) |
 | A mutation check of the Scatter/Gather integration found three faults that passed: every stream beat taken as a packet start, `Stopped` of the S2MM channel without its engine (and without the channel), and the indices 6 to 9 rotated. The first is visible only when a packet starts before the completion of the one before; the second only when a soft reset meets an outstanding descriptor access or data burst of the channel alone; the third not at all while every index is injected at once | TC-CO-16 runs two packets back to back so that the delay timer must run during the second (interpretation R10), TC-CO-17 resets once with a descriptor access and once with only data bursts outstanding, TC-CO-15 injects one index at a time |
+| The extension counted nothing at indices 10 and 11: its buffer mask did not contain the control and status buffers, so their SEC and DED events and injections were lost (TC-CO-15 in the configurations with the streams) | `odma_extension` counts indices 10 and 11 with the streams in SG mode and their channel; TC-RG-13 and TC-RG-16 check both indices with and without a buffer |
+| The scenario `sg_status_halt` sent status packets without the packet length, so with `UseRxLength_g` the first packet after the restart stopped the channel with `DMAIntErr` (correct behaviour) | Its status packets carry the length of their packets in APP4 |
+| No test observed the reset outputs of the stream peers: `Cntrl_RstOut` and `Sts_RstOut` at '0' passed | TC-CO-22 to TC-CO-24 compare their rising edges with those of `Mm2s_RstOut` and `S2mm_RstOut` |
+| The tests of SG mode did not run with the functions of phase c at core level, where the wiring of the extension had failed (lead review) | `sg_sts_all` runs them with every function of phase c; the harness answers the streams on its own (verification plan section 3.1) |
+| In `sg_sts_all` with 14 length bits the packets of 16 KB of TC-CO-20 stopped the channel with `DMAIntErr`: APP4 carries at most 2**`LengthWidth_g` - 1 bytes, so such packets never match (`odma_sg` SG-AP-04) | `sg_sts_all` has 20 length bits; the user guide states that with `UseRxLength_g` every packet is shorter than 2**`LengthWidth_g` bytes (sections 4 and 5.7) |
 | TC-CO-19 did not check that the S2MM keyhole writes nothing outside the backing range of the FIFO window | The scenario `keyhole` expects the window word and 16 bytes on each side of it, 16 bytes before and after the backing range and the rest of the last word of each transfer unwritten |
 
 ## 3. Checks of the testbench
@@ -110,6 +113,20 @@ repository passes all of them:
 | The S2MM keyhole of the engine at '0' | TC-CO-19 |
 | The S2MM keyhole of DR mode at '0' | TC-CO-19 |
 | The MM2S keyhole of DR mode at '1' | TC-CO-19 |
+| The streams also in DR mode (`Streams_c` without `IncludeSg_g`) | TC-CO-07 (`dr_sts`) |
+| The check of the receive length without the S2MM channel | TC-CO-07 (`sg_sts_mm2s_only`) |
+| `EXT_CONFIG.StsCntrlStrm` from the generic instead of the function | TC-CO-07 (`dr_sts`) |
+| `EXT_CONFIG.UseRxLength` from the generic instead of the function | TC-CO-07 (`sg_sts_mm2s_only`) |
+| `Cntrl_RstOut` at '0' | TC-CO-22 |
+| `Sts_RstOut` at '0' | TC-CO-22 |
+| `Cntrl_RstOut` also without the streams | TC-CO-05 (idle monitor) |
+| `Sts_RstOut` also without the streams | TC-CO-05 (idle monitor) |
+| The engine without the user application fields | TC-CO-22 |
+| The engine without the check of the receive length | TC-CO-23 |
+| The MM2S channel without the control stream | TC-CO-22 |
+| The S2MM channel without the status stream | TC-CO-22 |
+| The control buffer at index 12 | TC-CO-15 |
+| The status buffer at index 12 | TC-CO-15 |
 
 One fault passes and is equivalent by design: `Stopped` of an excluded channel at '0'. `odma_registers` treats a
 channel that is not included as stopped, so the idle value has no effect.
@@ -125,8 +142,8 @@ double error in data mode, so such a permutation fails it.
 | --- | --- | --- | --- |
 | `IncludeMm2s_g`, `IncludeS2mm_g` | boolean, at least one true | true/true, true/false, false/true | all three; false/false rejected |
 | `IncludeSg_g` | boolean | false, true (with both channels and with each channel alone) | false, true (default, 32/8, 64/26 address and length widths, each channel alone, 1024 / 1024 bits with 256 beats, 32 / 8 bits with 2 beats) |
-| `StsCntrlStrm_g`, `UseRxLength_g`, `MicroDma_g` | false until phase c | false | false; true rejected |
-| `LengthWidth_g` | 8 to 26 | 8, 14, 20, 26 (SG mode 8, 14, 20) | 8, 14, 26 (SG mode 8, 14, 26) |
+| `StsCntrlStrm_g`, `UseRxLength_g`, `MicroDma_g` | boolean, every combination | false, true (the configurations of phase c, verification plan section 3.1) | false, true (nine configurations of phase c) |
+| `LengthWidth_g` | 8 to 26 | 8, 14, 20, 26 (SG mode 8, 14, 20, 26) | 8, 14, 26 (SG mode 8, 14, 26) |
 | `AddrWidth_g` | 32 to 64 | 32, 40, 64 (SG mode 32, 64) | 32, 64 (both modes) |
 | `Mm2sMemWidth_g`, `S2mmMemWidth_g` | 32, 64, 128, 256, 512, 1024 | MM2S 32, 64, 128, 256; S2MM 32, 64, 128, 512 | all; 48 rejected |
 | `Mm2sStreamWidth_g`, `S2mmStreamWidth_g` | 8 to 1024, powers of 2, at most the memory width | MM2S 8, 32, 64; S2MM 8, 32, 64, 256 | 8, 32, 1024; a stream wider than the memory rejected |

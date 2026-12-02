@@ -87,6 +87,9 @@ architecture rtl of odma_extension is
         Mask_v(6)          := choose(IncludeSg_g and IncludeMm2s_g, '1', '0');
         Mask_v(7)          := choose(IncludeSg_g and IncludeS2mm_g, '1', '0');
         Mask_v(9 downto 8) := (others => choose(IncludeSg_g, '1', '0'));
+        -- Control and status buffers of the streams (Scatter/Gather Mode only) with their channel
+        Mask_v(10) := choose(IncludeSg_g and StsCntrlStrm_g and IncludeMm2s_g, '1', '0');
+        Mask_v(11) := choose(IncludeSg_g and StsCntrlStrm_g and IncludeS2mm_g, '1', '0');
         return Mask_v;
     end function;
 

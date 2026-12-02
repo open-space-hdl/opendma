@@ -84,7 +84,7 @@ read.
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | four bursts | two bursts, four bursts |
 | `ReadBursts_g` | 2 to 8 | 2 (`w32_s32_r2`), 6, 8 (`w256_s128_r8`) | 2, 6, 8 (in the core, `Mm2sReadBursts_g`); 9 rejected |
 | `Join_g` | boolean | false, true (the `j_` and `c_` configurations) | false, true (in the core, Scatter/Gather Mode) |
-| `Control_g` | boolean | false, true (the `c_` configurations) | false |
+| `Control_g` | boolean | false, true (the `c_` configurations) | false, true (in the core, Scatter/Gather Mode with `StsCntrlStrm_g`) |
 
 ## 5. Checks of the testbench
 

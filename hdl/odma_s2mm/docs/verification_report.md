@@ -152,7 +152,7 @@ itself, without a write.
 | `BurstBeats_g` | 2 to 256, powers of 2 | 2, 4, 8, 16, 32, 256 | 2, 256 |
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | four bursts | two bursts, four bursts |
 | `Split_g` | boolean | false, true (the `s_` and `t_` configurations, every memory width) | false, true (in the core, Scatter/Gather Mode) |
-| `Status_g` | boolean | false, true (the `t_` configurations) | false |
+| `Status_g` | boolean | false, true (the `t_` configurations) | false, true (in the core, Scatter/Gather Mode with `StsCntrlStrm_g`) |
 
 ## 5. Checks of the testbench
 

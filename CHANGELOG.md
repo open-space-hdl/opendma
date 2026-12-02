@@ -4,6 +4,25 @@ The notable changes of OpenDMA. The versions follow semantic versioning: 0.y.z w
 version for an incompatible change of ports, generics or the register map, a minor version for a feature and a patch
 version for a fix.
 
+## [Unreleased]
+
+### Added
+
+- Control and status streams (phase c, `StsCntrlStrm_g` in Scatter/Gather Mode): the descriptor engine reads APP0 to
+  APP4 of MM2S descriptors and sends them with the flag word 0xA0000000 as one control packet per packet
+  (`M_Cntrl_*`, `Cntrl_RstOut`); the status packets of the stream peer (`S_Sts_*`, `Sts_RstOut`) go into APP0 to
+  APP4 of the S2MM descriptor with `RXEOF`, 0 into the other descriptors (PG021 Tables 32, 39 and 40).
+- The check of the receive length of the status stream (`UseRxLength_g`): `DMAIntErr` and a halt when APP4 does not
+  match the bytes of the packet (PG021 Table 17, bit 4).
+- The micro DMA configuration (`MicroDma_g`), served by the full data path: every transfer of the micro mode is a
+  transfer of the normal configuration.
+- FT buffer indices 10 (control buffer) and 11 (status buffer) in the extension window.
+
+### Changed
+
+- `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` are accepted in every combination with the other generics; the
+  streams exist in Scatter/Gather Mode only, and `EXT_CONFIG` reads the functions the core contains.
+
 ## [0.2.1] - 2026-11-18
 
 Open Logic 4.8.0-ft.2. No port, generic, register or behaviour of OpenDMA changes. Technology readiness level 3 for

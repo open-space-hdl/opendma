@@ -12,7 +12,7 @@ Mode pass every test in GHDL and in QuestaSim, with and without code coverage; c
 
 | Next level | What is needed | State |
 | --- | --- | --- |
-| TRL 3 of phase c | The control and status streams implemented and fully verified by simulation (GHDL and QuestaSim, code coverage closed), traceability matrix complete | Open |
+| TRL 3 of phase c | The control and status streams implemented and fully verified by simulation (GHDL and QuestaSim, code coverage closed), traceability matrix complete | Implemented and verified in GHDL; QuestaSim with code coverage in the release 0.3.0 |
 | TRL 4 | Synthesis and timing closure on a target FPGA; hardware test with the drivers of a processor system as part of a reference system of the family; hardware test plan and test report | Open |
 
 ## Development phases
@@ -21,7 +21,7 @@ Mode pass every test in GHDL and in QuestaSim, with and without code coverage; c
 | --- | --- | --- |
 | a | Direct Register Mode: MM2S and S2MM channels, register bank, interrupts, errors, soft reset | Done: verified with GHDL and QuestaSim, code coverage closed or justified |
 | b | Scatter/Gather Mode: descriptor engine, cyclic mode, interrupt coalescing and delay, packets of several buffers, keyhole | Done: verified with GHDL and QuestaSim, code coverage closed or justified |
-| c | Control and status streams (user application fields), micro mode | Open |
+| c | Control and status streams (user application fields), receive length, micro DMA | Done in GHDL; QuestaSim with code coverage in the release 0.3.0 |
 | d | Driver tests on hardware (bare-metal and Linux on a processor system) as part of a reference system of the family | Open |
 
 ## Modules
@@ -30,10 +30,10 @@ Mode pass every test in GHDL and in QuestaSim, with and without code coverage; c
 | --- | --- | --- |
 | `odma_pkg` | Common package; shared verification components (AXI memory model, sequence player) and the model of the programming sequences | Done |
 | `odma_registers` | RG-1 to RG-4 (register interface) | Done, Scatter/Gather Mode included |
-| `odma_mm2s` | MM-1 to MM-3 (MM2S channel) | MM-1, MM-2 done, with the join of packets of several buffers and keyhole; MM-3 in phase c |
-| `odma_s2mm` | S2-1 to S2-3 (S2MM channel) | S2-1, S2-2 done, with the split of packets over several buffers, keyhole, the next buffer accepted while the write responses of the one before arrive, chunks that follow the buffer address in Scatter/Gather Mode and low-latency writes with equal widths; S2-3 in phase c |
-| `odma_sg` | SG-1 to SG-3 (Scatter/Gather engine) | Done, integrated into the core |
-| `odma_core` | CO-1 (core top level) | DR mode and SG mode done |
+| `odma_mm2s` | MM-1 to MM-3 (MM2S channel) | Done, with the join of packets of several buffers, keyhole and the control stream |
+| `odma_s2mm` | S2-1 to S2-3 (S2MM channel) | S2-1, S2-2 done, with the split of packets over several buffers, keyhole, the next buffer accepted while the write responses of the one before arrive, chunks that follow the buffer address in Scatter/Gather Mode, low-latency writes with equal widths and the status stream |
+| `odma_sg` | SG-1 to SG-3 (Scatter/Gather engine) | Done, integrated into the core, with the user application fields and the receive length |
+| `odma_core` | CO-1 (core top level) | DR mode, SG mode and phase c done |
 
 ## Open items
 

@@ -22,12 +22,12 @@ the published interface are listed in section 6 of the architecture and in the m
 | `MAP.ENDIAN` | Figure 2, little-endian registers | RG-1 | a | RG-IF-04 | TC-RG-01 | Verified |
 | `MAP.WSTRB` | Register Space, note on the write strobes | RG-1 | a | RG-IF-03 | TC-RG-02 | Verified |
 | `MAP.ACCESS` | Register Access Type Description (RO, R/W, R/WC) | RG-1 | a | RG-CR-04, RG-IR-03, RG-MAP-02 | TC-RG-02, TC-RG-04, TC-RG-09 | Verified |
-| `MM2S_DMACR.RS` | Tables 6, 16, bit 0 | RG-1 | a | CO-SG-12, CO-SQ-04, MM-HA-01, MM-SG-04, RG-CR-01, RG-CR-02, SG-HA-01 | TC-CO-02, TC-CO-18, TC-MM-11, TC-MM-18, TC-MM-20, TC-RG-03, TC-RG-07, TC-RG-08, TC-SG-11 | Verified |
-| `S2MM_DMACR.RS` | Tables 6, 16, bit 0 | RG-1 | a | CO-SG-12, CO-SQ-04, MM-SG-04, RG-CR-01, RG-CR-02, S2-HA-01, S2-HA-03, SG-HA-01 | TC-CO-02, TC-CO-18, TC-MM-18, TC-MM-20, TC-RG-03, TC-RG-07, TC-RG-08, TC-S2-09, TC-S2-11, TC-S2-19, TC-S2-21, TC-S2-23, TC-S2-26, TC-S2-27, TC-S2-28, TC-SG-11 | Verified |
+| `MM2S_DMACR.RS` | Tables 6, 16, bit 0 | RG-1 | a | CO-CS-05, CO-SG-12, CO-SQ-04, MM-HA-01, MM-SG-04, RG-CR-01, RG-CR-02, SG-HA-01 | TC-CO-02, TC-CO-18, TC-CO-24, TC-MM-11, TC-MM-18, TC-MM-20, TC-RG-03, TC-RG-07, TC-RG-08, TC-SG-11 | Verified |
+| `S2MM_DMACR.RS` | Tables 6, 16, bit 0 | RG-1 | a | CO-CS-05, CO-SG-12, CO-SQ-04, MM-SG-04, RG-CR-01, RG-CR-02, S2-HA-01, S2-HA-03, SG-HA-01 | TC-CO-02, TC-CO-18, TC-CO-24, TC-MM-18, TC-MM-20, TC-RG-03, TC-RG-07, TC-RG-08, TC-S2-09, TC-S2-11, TC-S2-19, TC-S2-21, TC-S2-23, TC-S2-26, TC-S2-27, TC-S2-28, TC-SG-11 | Verified |
 | `MM2S_DMACR.Reserved` | Tables 6, 16, bits 1, 11 to 5, 15 | RG-1 | a | RG-CR-03 | TC-RG-01 | Verified |
 | `S2MM_DMACR.Reserved` | Tables 6, 16, bits 1, 11 to 5, 15 | RG-1 | a | RG-CR-03 | TC-RG-01 | Verified |
-| `MM2S_DMACR.Reset` | Tables 6, 16, bit 2 | RG-3 | a | CO-ER-02, CO-RS-01, CO-SG-08, MM-HA-02, RG-CR-06, RG-RS-02, RG-RS-04, SG-HA-02 | TC-CO-04, TC-CO-05, TC-CO-06, TC-CO-17, TC-MM-10, TC-MM-12, TC-MM-18, TC-RG-10, TC-SG-12 | Verified |
-| `S2MM_DMACR.Reset` | Tables 6, 16, bit 2 | RG-3 | a | CO-ER-02, CO-RS-01, CO-SG-08, RG-CR-06, RG-RS-02, RG-RS-04, S2-HA-02, SG-HA-02 | TC-CO-04, TC-CO-05, TC-CO-06, TC-CO-17, TC-RG-10, TC-S2-09, TC-S2-12, TC-S2-19, TC-S2-21, TC-S2-22, TC-S2-26, TC-SG-12 | Verified |
+| `MM2S_DMACR.Reset` | Tables 6, 16, bit 2 | RG-3 | a | CO-ER-02, CO-RS-01, CO-SG-08, MM-CS-05, MM-HA-02, RG-CR-06, RG-RS-02, RG-RS-04, SG-HA-02 | TC-CO-04, TC-CO-05, TC-CO-06, TC-CO-17, TC-MM-10, TC-MM-12, TC-MM-18, TC-MM-23, TC-RG-10, TC-SG-12 | Verified |
+| `S2MM_DMACR.Reset` | Tables 6, 16, bit 2 | RG-3 | a | CO-ER-02, CO-RS-01, CO-SG-08, RG-CR-06, RG-RS-02, RG-RS-04, S2-HA-02, S2-SS-04, SG-HA-02 | TC-CO-04, TC-CO-05, TC-CO-06, TC-CO-17, TC-RG-10, TC-S2-09, TC-S2-12, TC-S2-19, TC-S2-21, TC-S2-22, TC-S2-26, TC-S2-32, TC-SG-12 | Verified |
 | `MM2S_DMACR.Keyhole` | Tables 6, 16, bit 3 | MM-1 (MM2S), S2-2 (S2MM) | b | CO-SG-11, MM-SG-03, RG-SG-09, S2-SG-04, SG-TR-03 | TC-CO-19, TC-MM-19, TC-RG-23, TC-S2-20, TC-SG-14 | Verified |
 | `S2MM_DMACR.Keyhole` | Tables 6, 16, bit 3 | MM-1 (MM2S), S2-2 (S2MM) | b | CO-SG-11, MM-SG-03, RG-SG-09, RG-SG-11, S2-SG-04, SG-TR-03 | TC-CO-19, TC-MM-19, TC-RG-23, TC-RG-24, TC-S2-20, TC-SG-14 | Verified |
 | `MM2S_DMACR.CyclicBD` | Tables 6, 16, bit 4 | SG-1 | b | RG-SG-09, SG-CY-01 | TC-RG-23, TC-SG-07, TC-SG-13 | Verified |
@@ -51,7 +51,7 @@ the published interface are listed in section 6 of the architecture and in the m
 | `MM2S_DMASR.SGIncld` | Tables 7, 17, bit 3 | RG-1 | a | RG-SG-04, RG-SR-03 | TC-RG-01, TC-RG-16, TC-RG-19 | Verified |
 | `S2MM_DMASR.SGIncld` | Tables 7, 17, bit 3 | RG-1 | a | RG-SG-04, RG-SR-03 | TC-RG-01, TC-RG-16, TC-RG-19 | Verified |
 | `MM2S_DMASR.DMAIntErr` | Table 7, bit 4 | SG-1 | b | CO-SG-06, RG-SG-05, SG-FE-06 | TC-CO-14, TC-RG-20, TC-SG-08 | Verified |
-| `S2MM_DMASR.DMAIntErr` | Table 17, bit 4 | S2-1 | a | CO-ER-01, RG-SR-06, S2-RS-02 | TC-CO-04, TC-RG-08, TC-S2-08 | Verified |
+| `S2MM_DMASR.DMAIntErr` | Table 17, bit 4 | S2-1 | a | CO-CS-04, CO-ER-01, RG-SR-06, S2-RS-02, SG-AP-04 | TC-CO-04, TC-CO-23, TC-RG-08, TC-S2-08, TC-SG-23 | Verified |
 | `MM2S_DMASR.DMASlvErr` | Tables 7, 17, bit 5 | MM-1 (MM2S), S2-2 (S2MM) | a | CO-ER-01, MM-ER-01, MM-ER-02, MM-ER-03, PKG-13, RG-SR-05, SG-ER-01 | TC-CO-04, TC-MM-09, TC-MM-15, TC-PKG-15, TC-RG-08, TC-SG-08 | Verified |
 | `S2MM_DMASR.DMASlvErr` | Tables 7, 17, bit 5 | MM-1 (MM2S), S2-2 (S2MM) | a | CO-ER-01, CO-SG-13, PKG-13, RG-SR-05, S2-RS-03, S2-RS-05, SG-ER-01 | TC-CO-04, TC-CO-21, TC-PKG-15, TC-RG-08, TC-S2-09, TC-S2-15, TC-S2-19, TC-S2-23, TC-S2-26, TC-SG-08 | Verified |
 | `MM2S_DMASR.DMADecErr` | Tables 7, 17, bit 6 | MM-1 (MM2S), S2-2 (S2MM) | a | CO-ER-01, MM-ER-03, MM-RD-04, PKG-13, RG-SR-05, SG-ER-01 | TC-CO-04, TC-MM-07, TC-MM-10, TC-MM-15, TC-PKG-15, TC-RG-08, TC-SG-08 | Verified |
@@ -87,7 +87,7 @@ the published interface are listed in section 6 of the architecture and in the m
 | `S2MM_DA_MSB` | Table 23 | RG-1 | a | RG-AR-02 | TC-RG-15 | Verified |
 | `S2MM_LENGTH` | Table 24 | RG-1 | a | RG-AR-03, RG-AR-05, RG-AR-06, RG-AR-07 | TC-RG-05, TC-RG-06, TC-RG-07, TC-RG-15 | Verified |
 | `SG_CTL` | Table 15 | Out of scope (multichannel mode) | - | - | - | Out of scope |
-| `DESC.LAYOUT` | Table 25, word offsets, 16-word alignment | SG-1 | b | SG-FE-01 | TC-SG-01 | Verified |
+| `DESC.LAYOUT` | Table 25, word offsets, 16-word alignment | SG-1 | b | SG-AP-01, SG-AP-05, SG-FE-01 | TC-SG-01, TC-SG-20, TC-SG-21 | Verified |
 | `DESC.NXTDESC` | Tables 26, 33 | SG-1 | b | SG-FE-01 | TC-SG-01 | Verified |
 | `DESC.NXTDESC_MSB` | Tables 27, 34 | SG-1 | b | SG-IF-03 | TC-SG-01 | Verified |
 | `DESC.BUFFER_ADDRESS` | Tables 28, 35 | SG-1 | b | SG-FE-01 | TC-SG-01 | Verified |
@@ -100,30 +100,30 @@ the published interface are listed in section 6 of the architecture and in the m
 | `DESC.MM2S_STATUS.DMASlvErr` | Table 31, bit 29 | SG-2 | b | SG-ER-01 | TC-SG-08 | Verified |
 | `DESC.MM2S_STATUS.DMADecErr` | Table 31, bit 30 | SG-2 | b | SG-ER-01 | TC-SG-08 | Verified |
 | `DESC.MM2S_STATUS.Cmplt` | Table 31, bit 31 | SG-2 | b | SG-FE-05, SG-UP-01 | TC-SG-02, TC-SG-07, TC-SG-12, TC-SG-16 | Verified |
-| `DESC.MM2S_APP` | Table 32 | MM-3 | c | - | - | Planned |
+| `DESC.MM2S_APP` | Table 32 | MM-3 | c | CO-CS-02, MM-CS-02, SG-AP-01 | TC-CO-22, TC-MM-21, TC-SG-20 | Verified |
 | `DESC.S2MM_CONTROL.BufferLength` | Table 37, bits 25 to 0 | SG-1 | b | S2-SG-01, SG-IF-03, SG-TR-02 | TC-S2-17, TC-S2-19, TC-SG-01, TC-SG-16 | Verified |
-| `DESC.S2MM_CONTROL.RXSOF` | Table 37, bit 27 (micro mode) | SG-1 | c | - | - | Planned |
-| `DESC.S2MM_CONTROL.RXEOF` | Table 37, bit 26 (micro mode) | SG-1 | c | - | - | Planned |
+| `DESC.S2MM_CONTROL.RXSOF` | Table 37, bit 27 (micro mode) | SG-1 | c | SG-AP-06 | TC-SG-21 | Verified |
+| `DESC.S2MM_CONTROL.RXEOF` | Table 37, bit 26 (micro mode) | SG-1 | c | SG-AP-06 | TC-SG-21 | Verified |
 | `DESC.S2MM_STATUS.TransferredBytes` | Table 38, bits 25 to 0 | SG-2 | b | SG-UP-01, SG-UP-03 | TC-SG-02, TC-SG-16 | Verified |
 | `DESC.S2MM_STATUS.RXEOF` | Table 38, bit 26 | SG-2 | b | S2-SG-02, SG-UP-03 | TC-S2-17, TC-S2-19, TC-S2-22, TC-S2-26, TC-SG-02, TC-SG-16 | Verified |
 | `DESC.S2MM_STATUS.RXSOF` | Table 38, bit 27 | SG-2 | b | S2-SG-02, SG-UP-03 | TC-S2-17, TC-S2-19, TC-S2-22, TC-S2-26, TC-SG-02, TC-SG-16 | Verified |
-| `DESC.S2MM_STATUS.DMAIntErr` | Table 38, bit 28 | SG-2 | b | SG-FE-06 | TC-SG-08 | Verified |
+| `DESC.S2MM_STATUS.DMAIntErr` | Table 38, bit 28 | SG-2 | b | CO-CS-04, SG-AP-04, SG-FE-06 | TC-CO-23, TC-SG-08, TC-SG-23 | Verified |
 | `DESC.S2MM_STATUS.DMASlvErr` | Table 38, bit 29 | SG-2 | b | SG-ER-01 | TC-SG-08 | Verified |
 | `DESC.S2MM_STATUS.DMADecErr` | Table 38, bit 30 | SG-2 | b | SG-ER-01 | TC-SG-08 | Verified |
 | `DESC.S2MM_STATUS.Cmplt` | Table 38, bit 31 | SG-2 | b | CO-SG-13, SG-FE-05, SG-UP-01 | TC-CO-21, TC-SG-02, TC-SG-07, TC-SG-12, TC-SG-16 | Verified |
-| `DESC.S2MM_APP` | Table 39, APP0 to APP3 | S2-3 | c | - | - | Planned |
-| `DESC.S2MM_APP4` | Table 40, APP4 and receive length | S2-3 | c | - | - | Planned |
+| `DESC.S2MM_APP` | Table 39, APP0 to APP3 | S2-3 | c | CO-CS-03, S2-SS-02, SG-AP-02, SG-AP-03 | TC-CO-22, TC-S2-29, TC-S2-30, TC-SG-21, TC-SG-22 | Verified |
+| `DESC.S2MM_APP4` | Table 40, APP4 and receive length | S2-3 | c | CO-CS-03, S2-SS-02, SG-AP-02 | TC-CO-22, TC-S2-29, TC-S2-30, TC-SG-21 | Verified |
 | `DESCMGMT.TAIL` | Section "Descriptor Management", tail pointer mode | SG-1 | b | CO-SG-04, RG-SG-03, S2-SG-03, SG-FE-02, SG-FE-03, SG-FE-04, SG-TR-04 | TC-CO-12, TC-RG-16, TC-RG-18, TC-S2-18, TC-S2-27, TC-SG-03, TC-SG-04, TC-SG-16 | Verified |
 | `STRM.MM2S` | Section "MM2S Descriptor Settings and AXI Control Stream", Figure 37 (data stream) | MM-2 | a | CO-IF-02, MM-IF-02, MM-SG-01, MM-ST-01, MM-ST-02 | TC-CO-02, TC-MM-01, TC-MM-02, TC-MM-04, TC-MM-14, TC-MM-16 | Verified |
 | `STRM.S2MM` | Section "S2MM Descriptor Settings and AXI Status Stream", Figure 39 (data stream) | S2-1 | a | CO-IF-02, S2-IF-02, S2-SG-01, S2-ST-01, S2-ST-02, S2-WR-01, S2-WR-02 | TC-CO-02, TC-S2-01, TC-S2-02, TC-S2-03, TC-S2-05, TC-S2-07, TC-S2-08, TC-S2-11, TC-S2-14, TC-S2-16, TC-S2-17, TC-S2-18, TC-S2-19, TC-S2-27, TC-S2-28 | Verified |
-| `STRM.CNTRL` | Section "AXI Control Stream", Figure 38 | MM-3 | c | - | - | Planned |
-| `STRM.STS` | Section "AXI Status Stream", Figure 40 | S2-3 | c | - | - | Planned |
-| `STRM.RXLENGTH` | Section "Customizing and Generating the Core", Use RxLength In Status Stream | S2-3 | c | - | - | Planned |
+| `STRM.CNTRL` | Section "AXI Control Stream", Figure 38 | MM-3 | c | CO-CS-01, CO-CS-02, MM-CS-01, MM-CS-02, MM-CS-03, MM-CS-04, MM-CS-07 | TC-CO-07, TC-CO-09, TC-CO-22, TC-CO-23, TC-CO-24, TC-MM-21, TC-MM-22, TC-MM-23 | Verified |
+| `STRM.STS` | Section "AXI Status Stream", Figure 40 | S2-3 | c | CO-CS-01, CO-CS-03, CO-CS-05, S2-SS-01, S2-SS-02, S2-SS-03, S2-SS-06, SG-AP-03 | TC-CO-07, TC-CO-09, TC-CO-22, TC-CO-23, TC-CO-24, TC-S2-29, TC-S2-30, TC-S2-31, TC-SG-22 | Verified |
+| `STRM.RXLENGTH` | Section "Customizing and Generating the Core", Use RxLength In Status Stream; Table 17, bit 4 | SG-2 | c | CO-CS-04, SG-AP-04 | TC-CO-23, TC-SG-23 | Verified |
 | `IRQ.OUT` | Table 3, interrupt outputs | RG-2 | a | CO-IF-02, RG-IR-04, RG-SG-08 | TC-CO-02, TC-RG-04, TC-RG-05, TC-RG-08, TC-RG-22 | Verified |
 | `CLK.SYNC` | Section "Clocking", synchronous mode | CO-1 | a | CO-IF-01 | TC-CO-02 | Verified |
 | `CLK.ASYNC` | Section "Clocking", asynchronous mode, Table 43 | Out of scope (D1) | - | - | - | Out of scope |
-| `RST.HARD` | Section "Resets" | RG-3 | a | MM-HA-03, RG-RS-01, SG-HA-03 | TC-MM-12, TC-RG-11, TC-SG-19 | Verified |
-| `RST.OUT` | Table 3, reset outputs of the streams (I12) | RG-3 | a | CO-IF-02, CO-RS-01, RG-RS-03 | TC-CO-02, TC-CO-05, TC-CO-06, TC-RG-10 | Verified |
+| `RST.HARD` | Section "Resets" | RG-3 | a | MM-CS-05, MM-HA-03, RG-RS-01, S2-SS-04, SG-HA-03 | TC-MM-12, TC-MM-23, TC-RG-11, TC-S2-32, TC-SG-19 | Verified |
+| `RST.OUT` | Table 3, reset outputs of the streams (I12) | RG-3 | a | CO-CS-01, CO-IF-02, CO-RS-01, RG-RS-03 | TC-CO-02, TC-CO-05, TC-CO-06, TC-CO-07, TC-CO-09, TC-CO-22, TC-CO-23, TC-CO-24, TC-RG-10 | Verified |
 | `FEAT.4K` | Section "Core Overview", 4 KB address boundary | MM-1 (MM2S), S2-2 (S2MM) | a | MM-RD-02, S2-WR-03 | TC-MM-03, TC-S2-04, TC-S2-24 | Verified |
 | `FEAT.BURST` | Table 44, `c_mm2s_burst_size`, `c_s2mm_burst_size` | MM-1 (MM2S), S2-2 (S2MM) | a | MM-RD-02, S2-WR-03 | TC-MM-03, TC-S2-04, TC-S2-24 | Verified |
 | `FEAT.UNALIGNED` | Table 44, `c_include_mm2s_dre`, `c_include_s2mm_dre` (D2) | MM-1 (MM2S), S2-2 (S2MM) | a | MM-RD-01, S2-WR-01 | TC-MM-01, TC-MM-02, TC-MM-14, TC-S2-01, TC-S2-02, TC-S2-05, TC-S2-14, TC-S2-16 | Verified |
@@ -131,15 +131,15 @@ the published interface are listed in section 6 of the architecture and in the m
 | `FEAT.WIDTH` | Table 44, memory and stream data widths | CO-1 | a | CO-CF-01 | TC-CO-01, TC-CO-02, TC-CO-07, TC-CO-09 | Verified |
 | `FEAT.LENWIDTH` | Table 44, `c_sg_length_width` | CO-1 | a | CO-CF-01 | TC-CO-01, TC-CO-02, TC-CO-07, TC-CO-09 | Verified |
 | `FEAT.CHANNEL` | Table 44, `c_include_mm2s`, `c_include_s2mm` | CO-1 | a | CO-CF-03 | TC-CO-08 | Verified |
-| `FEAT.MICRO` | Table 44, `c_micro_dma`; section "Customizing and Generating the Core" | CO-1 | c | - | - | Planned |
+| `FEAT.MICRO` | Table 44, `c_micro_dma`; section "Customizing and Generating the Core" | CO-1 | c | CO-CF-04, CO-MD-01 | TC-CO-07, TC-CO-09, TC-CO-25 | Verified |
 | `FEAT.MULTICHANNEL` | Section "Multichannel DMA Support" | Out of scope | - | - | - | Out of scope |
 | `SEQ.DR.MM2S` | Section "Programming Sequence", Direct Register Mode, MM2S | CO-1 | a | CO-SQ-01, CO-SQ-03 | TC-CO-01, TC-CO-02, TC-CO-03, TC-CO-04 | Verified |
 | `SEQ.DR.S2MM` | Section "Programming Sequence", Direct Register Mode, S2MM | CO-1 | a | CO-SQ-02, CO-SQ-03 | TC-CO-01, TC-CO-02, TC-CO-03, TC-CO-04 | Verified |
-| `SEQ.SG.MM2S` | Section "Programming Sequence", Scatter/Gather Mode, MM2S | CO-1 | b | CO-SG-02, CO-SG-09, SG-IF-02, SG-TR-01 | TC-CO-11, TC-CO-12, TC-CO-18, TC-SG-01, TC-SG-16 | Verified |
-| `SEQ.SG.S2MM` | Section "Programming Sequence", Scatter/Gather Mode, S2MM | CO-1 | b | CO-SG-03, CO-SG-10, SG-IF-02, SG-TR-02 | TC-CO-11, TC-CO-12, TC-CO-18, TC-CO-20, TC-SG-01, TC-SG-16 | Verified |
+| `SEQ.SG.MM2S` | Section "Programming Sequence", Scatter/Gather Mode, MM2S | CO-1 | b | CO-CS-02, CO-SG-02, CO-SG-09, SG-IF-02, SG-TR-01 | TC-CO-11, TC-CO-12, TC-CO-18, TC-CO-22, TC-SG-01, TC-SG-16 | Verified |
+| `SEQ.SG.S2MM` | Section "Programming Sequence", Scatter/Gather Mode, S2MM | CO-1 | b | CO-CS-03, CO-SG-03, CO-SG-10, SG-IF-02, SG-TR-02 | TC-CO-11, TC-CO-12, TC-CO-18, TC-CO-20, TC-CO-22, TC-SG-01, TC-SG-16 | Verified |
 | `SEQ.CYCLIC` | Section "Cyclic DMA Mode", Figure 48 | CO-1 | b | CO-SG-05, SG-CY-01 | TC-CO-13, TC-SG-07, TC-SG-13 | Verified |
 
-Items: 121; out of scope: 3; planned: 9; verified: 109.
+Items: 121; out of scope: 3; verified: 118.
 
 ## 2. Requirements
 
@@ -148,14 +148,14 @@ of the published interface included).
 
 | Module | Requirements | Verified by a test case | Without a test case | Waiting for Open Logic |
 | --- | --- | --- | --- | --- |
-| `odma_core` | 27 | 27 | - | - |
-| `odma_mm2s` | 24 | 24 | - | - |
+| `odma_core` | 35 | 35 | - | - |
+| `odma_mm2s` | 31 | 31 | - | - |
 | `odma_pkg` | 14 | 14 | - | - |
 | `odma_registers` | 53 | 53 | - | - |
-| `odma_s2mm` | 28 | 28 | - | - |
-| `odma_sg` | 28 | 28 | - | - |
+| `odma_s2mm` | 34 | 34 | - | - |
+| `odma_sg` | 34 | 34 | - | - |
 
-Requirements: 174; without a test case: 0; test cases of the plans not run by a testbench: 0.
+Requirements: 201; without a test case: 0; test cases of the plans not run by a testbench: 0.
 
 ## 3. Interpretations of the published interface
 
@@ -179,9 +179,16 @@ state it (the architecture, section 6, and the module specifications, section 4)
 | I12 | Reset outputs | Active-low `*_reset_out_n` (Table 3) | High-active (Open Logic convention), with the same function | architecture, odma_registers |
 | I13 | S2MM write error in DR mode | Table 17 sets `DMAIntErr` for any error of the memory write in DR mode, next to the flags of the response | Both are set: `DMAIntErr` and `DMASlvErr` or `DMADecErr` | architecture, odma_registers |
 | I14 | EXOKAY response | Tables 7 and 17 name SLVERR and DECERR; EXOKAY is not described | OpenDMA never requests exclusive access, so EXOKAY is a protocol violation of the slave; it counts as SLVERR (`DMASlvErr`, `SGSlvErr`). Observable: an EXOKAY response sets the slave error flag of the access | architecture, odma_mm2s, odma_s2mm, odma_sg |
+| I15 | Flag word of the control stream | Figure 38 shows the flag 0xA0000000 that the core appends; the text names the control tag 0xA in the four most significant bits for Ethernet | Every control packet starts with the word 0xA0000000 (D17) | architecture |
+| I16 | Length of a status packet | Figure 40 shows six words (the flag of the stream peer and APP0 to APP4); other lengths are not described | Words 2 to 6 of a status packet are APP0 to APP4; the APP words of a shorter packet that it does not carry are 0; words after the sixth are discarded up to `TLast`; `TKeep` is not evaluated (whole words) | architecture, odma_s2mm |
+| I17 | Status packets of packets that a halt cut off | Not described (the drivers reset the core after a halt in Scatter/Gather Mode) | The status packets of the packets that started at the S2MM stream port before a halt and have no descriptor with `RXEOF` are dropped when the channel starts again, so the next packet gets its own status packet (D18) | architecture, odma_s2mm, odma_sg |
+| I18 | Receive length that does not match the packet | Table 17, bit 4 defines `DMAIntErr` and the halt; the bytes written and the status of the descriptors are not described | The packet is written as received, up to the end of the buffers of the chain (P6); the descriptor with `RXEOF` gets the transferred bytes, `RXSOF` and `RXEOF` as received, `DMAIntErr` (Table 38, bit 28, which names under-run and over-run conditions), `Cmplt` 0 and APP0 to APP4 of the status packet (D19) | architecture, odma_sg |
+| I20 | Order of the status packet with the receive length | Section "AXI Status Stream": with the receive length the status packet normally comes at the start of the data packet, without it at any time during the packet | The status packet may come at any time also with the receive length, before, during or after its data packet: OpenDMA does not need the length before the data (D19). A stream peer that sends it first, as the vendor core expects, works unchanged | architecture |
+| I19 | Micro mode | Tables 31 and 38: transferred bytes not updated in micro mode; Table 37: `RXSOF` and `RXEOF` in `S2MM_CONTROL` apply to micro mode | With `MicroDma_g` the transferred bytes are written as in the normal configuration, and the bits 27 and 26 of `S2MM_CONTROL` are ignored: the S2MM stream frames the packets with `TLast` (D20). Software for micro mode programs buffers of the size of its packets, so the result is the same | architecture, odma_sg |
 | M1 | - | Reads at beat granularity are not described | The other bytes of the first and the last memory word are read and discarded (MM-RD-01, architecture P6) | odma_mm2s |
 | M2 | - | A double error in the read data buffer is not part of PG021 | The beat is sent as read from the buffer and counted (MM-FT-01, extension window); the transfer result is not changed, so the register interface keeps its PG021 behaviour | odma_mm2s |
 | M4 | - | `RS` = 0 in Scatter/Gather Mode: "AXI4-Stream outs are potentially terminated early" | A packet of several descriptors ends with `TLast` on the last beat of the descriptor in progress (MM-SG-04) | odma_mm2s |
+| M5 | - | Section "AXI Control Stream": the control packet of a packet whose transfer fails or ends early is not described | It is sent like any control packet (MM-CS-04); after the error or halt the software resets the core, and the reset outputs restart the stream peers | odma_mm2s |
 | M3 | - | A buffer length of 0 is an internal error of a descriptor in Scatter/Gather Mode (Table 31, `DMAIntErr`) | The channel ends a command of length 0 without a read and with the internal error code (MM-RD-06); the register interface of DR mode never issues one | odma_mm2s |
 | R1 | - | Coalescing fields "ignored" in DR mode (Tables 6 and 16); the status fields "applicable only" with Scatter/Gather | Stored and read back without function (RG-CR-04); `IRQThresholdSts` reads the programmed threshold, `IRQDelaySts` 0 (RG-SR-07) | odma_registers |
 | R2 | - | Error flags: no clearing described other than the reset | Read-only, cleared by a hard or soft reset (RG-SR-05, RG-SR-06) | odma_registers |
@@ -211,6 +218,7 @@ state it (the architecture, section 6, and the module specifications, section 4)
 | SGI-09 | - | Tables 7 and 17 (`DMASR.SGIntErr`): a fetched descriptor with `Cmplt` = 1; when the flag is set relative to the descriptors before it is not described | `SGIntErr` is set when the stale descriptor is the next one to be issued, while the descriptor before it may still be in progress. That descriptor completes, gets its status and can raise `IOC_Irq` after `Err_Irq`. Observable: `Err_Irq` can come before the `IOC_Irq` of the last good packet (SG-FE-05) | odma_sg |
 | SGI-10 | - | Tables 16 and 17 (`S2MM_DMACR.RS`, `S2MM_DMASR.Halted`), Table 38 (`S2MM_STATUS`): the status of a descriptor whose buffer received no byte before a halt is not described | The descriptor counts as not started: it gets no status write (`Cmplt` stays 0), and after the halt `S2MM_CURDESC` points to it, as for the descriptors that were fetched but not issued (SG-HA-01) | odma_sg |
 | SGI-11 | - | Table 38 (`S2MM_STATUS.Cmplt`, `S2MM_STATUS.RXEOF`), Tables 16 and 17 (halt): the status of a buffer whose packet a halt cut off is not described | The status gets the bytes written, `RXSOF` as received, `RXEOF` = 0 and `Cmplt` = 1: the buffer was processed, and the missing `RXEOF` shows that the packet is incomplete. `Cmplt` = 0 is reserved for failed transfers (SGI-02). Observable: after a halt, the last completed S2MM descriptor can have `Cmplt` = 1 without `RXEOF`, and no later descriptor holds the rest of that packet (SG-HA-01, SG-UP-03) | odma_sg |
+| SGI-16 | - | Section "AXI Status Stream": the update of the descriptor with `RXEOF` happens when the whole status packet is received; a halt while that update waits is not described | The halt waits for the status packet like for any status write: the channel reports halted once the status of the descriptor with `RXEOF` is written. A soft reset ends the wait without the status write (SG-AP-03). Observable: with a stream peer that sends no status packet, `S2MM_DMASR.Halted` stays 0 after `RS` is written 0 until a soft reset | odma_sg |
 | SGI-12 | - | Tables 7 and 17 (`IOC_Irq`, `Err_Irq`, the error flags), Tables 31 and 38 (the status words): the order of the status write and the interrupt and error flags is not described | `IOC_Irq` (through the threshold counter) and the error flags of a transfer are set only after the memory has answered the status write of the descriptor, so the status words are in memory when software sees a flag or the interrupt. A failed status write sets `SGSlvErr` or `SGDecErr` instead and raises no `IOC_Irq` for that packet (SG-UP-04, SG-UP-05, SG-ER-01, SG-ER-02) | odma_sg |
 
-Interpretations: 47.
+Interpretations: 55.

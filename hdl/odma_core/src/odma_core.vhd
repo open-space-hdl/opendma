@@ -6,8 +6,9 @@
 ---------------------------------------------------------------------------------------------------
 -- Description
 ---------------------------------------------------------------------------------------------------
--- Top level of OpenDMA (CO-1): the register interface and the MM2S and S2MM channels of the
--- configuration, with the consistency check of the generics.
+-- Top level of OpenDMA (CO-1): the register interface, the MM2S and S2MM channels and the
+-- Scatter/Gather engine of the configuration, with the control and status streams of phase c and
+-- the consistency check of the generics.
 --
 -- Documentation: hdl/odma_core/docs/architecture.md
 
@@ -88,12 +89,24 @@ entity odma_core is
         M_Mm2s_Last        : out   std_logic;
         M_Mm2s_Valid       : out   std_logic;
         M_Mm2s_Ready       : in    std_logic                                            := '0';
+        -- Control stream (Scatter/Gather Mode with StsCntrlStrm_g)
+        M_Cntrl_Data       : out   std_logic_vector(31 downto 0);
+        M_Cntrl_Keep       : out   std_logic_vector(3 downto 0);
+        M_Cntrl_Last       : out   std_logic;
+        M_Cntrl_Valid      : out   std_logic;
+        M_Cntrl_Ready      : in    std_logic                                            := '0';
         -- S2MM stream
         S_S2mm_Data        : in    std_logic_vector(S2mmStreamWidth_g - 1 downto 0)     := (others => '0');
         S_S2mm_Keep        : in    std_logic_vector(S2mmStreamWidth_g / 8 - 1 downto 0) := (others => '0');
         S_S2mm_Last        : in    std_logic                                            := '0';
         S_S2mm_Valid       : in    std_logic                                            := '0';
         S_S2mm_Ready       : out   std_logic;
+        -- Status stream (Scatter/Gather Mode with StsCntrlStrm_g)
+        S_Sts_Data         : in    std_logic_vector(31 downto 0)                        := (others => '0');
+        S_Sts_Keep         : in    std_logic_vector(3 downto 0)                         := (others => '0');
+        S_Sts_Last         : in    std_logic                                            := '0';
+        S_Sts_Valid        : in    std_logic                                            := '0';
+        S_Sts_Ready        : out   std_logic;
         -- S2MM memory port
         M_AxiS2mm_AwAddr   : out   std_logic_vector(AddrWidth_g - 1 downto 0);
         M_AxiS2mm_AwLen    : out   std_logic_vector(7 downto 0);
@@ -149,7 +162,9 @@ entity odma_core is
         S2mm_Irq           : out   std_logic;
         Ecc_Irq            : out   std_logic;
         Mm2s_RstOut        : out   std_logic;
-        S2mm_RstOut        : out   std_logic
+        S2mm_RstOut        : out   std_logic;
+        Cntrl_RstOut       : out   std_logic;
+        Sts_RstOut         : out   std_logic
     );
 end entity;
 
@@ -166,32 +181,43 @@ architecture rtl of odma_core is
     constant EccMm2sXfer_c : natural := 4;
     constant EccMm2sResp_c : natural := 5;
     constant EccSgLo_c     : natural := 6;      -- Scatter/Gather engine: 6 to 9
+    constant EccMm2sCtrl_c : natural := 10;     -- MM2S control buffer (phase c)
+    constant EccS2mmSts_c  : natural := 11;     -- S2MM status buffer (phase c)
 
     -- ECC events of the buffers of both channels and of the engine in the order of the extension window; the other
     -- indices 0
     function eccIndex (
-        mm2s : std_logic_vector(2 downto 0);
-        s2mm : std_logic_vector(2 downto 0);
+        mm2s : std_logic_vector(3 downto 0);
+        s2mm : std_logic_vector(3 downto 0);
         sg   : std_logic_vector(3 downto 0)) return std_logic_vector is
         variable Idx_v : std_logic_vector(15 downto 0) := (others => '0');
     begin
         Idx_v(EccMm2sData_c)                  := mm2s(0);
         Idx_v(EccMm2sXfer_c)                  := mm2s(1);
         Idx_v(EccMm2sResp_c)                  := mm2s(2);
+        Idx_v(EccMm2sCtrl_c)                  := mm2s(3);
         Idx_v(EccS2mmData_c)                  := s2mm(0);
         Idx_v(EccS2mmDesc_c)                  := s2mm(1);
         Idx_v(EccS2mmWr_c)                    := s2mm(2);
+        Idx_v(EccS2mmSts_c)                   := s2mm(3);
         Idx_v(EccSgLo_c + 3 downto EccSgLo_c) := sg;
         return Idx_v;
     end function;
+
+    -- Functions of phase c (architecture section 11): the streams in Scatter/Gather Mode only, the check of the
+    -- receive length with the status stream
+    constant Streams_c  : boolean := IncludeSg_g and StsCntrlStrm_g;
+    constant RxLength_c : boolean := Streams_c and UseRxLength_g and IncludeS2mm_g;
 
     constant ConfigError_c : string := coreConfigError(AddrWidth_g, LengthWidth_g, Mm2sMemWidth_g, Mm2sStreamWidth_g,
                                                        Mm2sBurstBeats_g, Mm2sBufferBeats_g, S2mmMemWidth_g,
                                                        S2mmStreamWidth_g, S2mmBurstBeats_g, S2mmBufferBeats_g,
                                                        Mm2sReadBursts_g);
 
-    -- Core reset of the channels
-    signal CoreRst : std_logic;
+    -- Core reset of the channels, reset outputs of the stream peers
+    signal CoreRst    : std_logic;
+    signal Mm2sRstOut : std_logic;
+    signal S2mmRstOut : std_logic;
 
     -- MM2S channel
     signal Mm2sCmd_Valid   : std_logic;
@@ -201,6 +227,7 @@ architecture rtl of odma_core is
     signal Mm2sCmd_Sof     : std_logic;
     signal Mm2sCmd_Eof     : std_logic;
     signal Mm2sCmd_Keyhole : std_logic;
+    signal Mm2sCmd_App     : std_logic_vector(159 downto 0);
     signal Mm2sRes_Valid   : std_logic;
     signal Mm2sRes_Ready   : std_logic;
     signal Mm2sRes_Bytes   : std_logic_vector(LengthWidth_g - 1 downto 0);
@@ -209,9 +236,9 @@ architecture rtl of odma_core is
     signal Mm2s_Run        : std_logic;
     signal Mm2s_Drain      : std_logic;
     signal Mm2s_Stopped    : std_logic;
-    signal Mm2sEcc_Sec     : std_logic_vector(2 downto 0);
-    signal Mm2sEcc_Ded     : std_logic_vector(2 downto 0);
-    signal Mm2sEccInj      : std_logic_vector(2 downto 0);
+    signal Mm2sEcc_Sec     : std_logic_vector(3 downto 0);
+    signal Mm2sEcc_Ded     : std_logic_vector(3 downto 0);
+    signal Mm2sEccInj      : std_logic_vector(3 downto 0);
 
     -- S2MM channel
     signal S2mmCmd_Valid   : std_logic;
@@ -219,6 +246,9 @@ architecture rtl of odma_core is
     signal S2mmCmd_Addr    : std_logic_vector(AddrWidth_g - 1 downto 0);
     signal S2mmCmd_Length  : std_logic_vector(LengthWidth_g - 1 downto 0);
     signal S2mmCmd_Keyhole : std_logic;
+    signal S2mmSts_Valid   : std_logic;
+    signal S2mmSts_Ready   : std_logic;
+    signal S2mmSts_App     : std_logic_vector(159 downto 0);
     signal S2mmRes_Valid   : std_logic;
     signal S2mmRes_Ready   : std_logic;
     signal S2mmRes_Bytes   : std_logic_vector(LengthWidth_g - 1 downto 0);
@@ -227,9 +257,9 @@ architecture rtl of odma_core is
     signal S2mm_Run        : std_logic;
     signal S2mm_Drain      : std_logic;
     signal S2mm_Stopped    : std_logic;
-    signal S2mmEcc_Sec     : std_logic_vector(2 downto 0);
-    signal S2mmEcc_Ded     : std_logic_vector(2 downto 0);
-    signal S2mmEccInj      : std_logic_vector(2 downto 0);
+    signal S2mmEcc_Sec     : std_logic_vector(3 downto 0);
+    signal S2mmEcc_Ded     : std_logic_vector(3 downto 0);
+    signal S2mmEccInj      : std_logic_vector(3 downto 0);
 
     -- Register interface side of the commands and results (Direct Register Mode) and the stopped levels it sees
     signal RegMm2sCmd_Valid   : std_logic;
@@ -302,13 +332,6 @@ begin
     assert IncludeMm2s_g or IncludeS2mm_g
         report "odma_core: IncludeMm2s_g or IncludeS2mm_g must be true"
         severity failure;
-    assert not StsCntrlStrm_g and not UseRxLength_g
-        report "odma_core: StsCntrlStrm_g and UseRxLength_g must be false, " &
-               "the control and status streams are not implemented"
-        severity failure;
-    assert not MicroDma_g
-        report "odma_core: MicroDma_g must be false, the micro DMA configuration is not implemented"
-        severity failure;
 
     -- *** Register interface (RG-1 to RG-4) ***
     i_registers : entity work.odma_registers
@@ -316,8 +339,9 @@ begin
             IncludeSg_g       => IncludeSg_g,
             IncludeMm2s_g     => IncludeMm2s_g,
             IncludeS2mm_g     => IncludeS2mm_g,
-            StsCntrlStrm_g    => StsCntrlStrm_g,
-            UseRxLength_g     => UseRxLength_g,
+            -- The configuration word reads the functions the core contains (CO-CF-04)
+            StsCntrlStrm_g    => Streams_c,
+            UseRxLength_g     => RxLength_c,
             MicroDma_g        => MicroDma_g,
             LengthWidth_g     => LengthWidth_g,
             AddrWidth_g       => AddrWidth_g,
@@ -407,8 +431,8 @@ begin
             Mm2s_Irq          => Mm2s_Irq,
             S2mm_Irq          => S2mm_Irq,
             Ecc_Irq           => Ecc_Irq,
-            Mm2s_RstOut       => Mm2s_RstOut,
-            S2mm_RstOut       => S2mm_RstOut,
+            Mm2s_RstOut       => Mm2sRstOut,
+            S2mm_RstOut       => S2mmRstOut,
             Ecc_Sec           => Ecc_Sec,
             Ecc_Ded           => Ecc_Ded,
             EccInj_Valid      => EccInj_Valid,
@@ -416,12 +440,20 @@ begin
             EccInj_Data       => EccInj_Data
         );
 
+    -- *** Reset outputs: the control and status stream peers with the peers of their channels (CO-CS-01) ***
+    Mm2s_RstOut  <= Mm2sRstOut;
+    S2mm_RstOut  <= S2mmRstOut;
+    Cntrl_RstOut <= Mm2sRstOut when Streams_c and IncludeMm2s_g else '0';
+    Sts_RstOut   <= S2mmRstOut when Streams_c and IncludeS2mm_g else '0';
+
     -- *** FT buffers of the channels and of the engine in the order of the extension window ***
     Ecc_Sec <= eccIndex(Mm2sEcc_Sec, S2mmEcc_Sec, SgEcc_Sec);
     Ecc_Ded <= eccIndex(Mm2sEcc_Ded, S2mmEcc_Ded, SgEcc_Ded);
 
-    Mm2sEccInj <= EccInj_Valid(EccMm2sResp_c) & EccInj_Valid(EccMm2sXfer_c) & EccInj_Valid(EccMm2sData_c);
-    S2mmEccInj <= EccInj_Valid(EccS2mmWr_c) & EccInj_Valid(EccS2mmDesc_c) & EccInj_Valid(EccS2mmData_c);
+    Mm2sEccInj <= EccInj_Valid(EccMm2sCtrl_c) & EccInj_Valid(EccMm2sResp_c) & EccInj_Valid(EccMm2sXfer_c) &
+                  EccInj_Valid(EccMm2sData_c);
+    S2mmEccInj <= EccInj_Valid(EccS2mmSts_c) & EccInj_Valid(EccS2mmWr_c) & EccInj_Valid(EccS2mmDesc_c) &
+                  EccInj_Valid(EccS2mmData_c);
 
     -- *** Direct Register Mode: the register interface issues the commands and takes the results ***
     g_dr : if not IncludeSg_g generate
@@ -431,6 +463,7 @@ begin
         Mm2sCmd_Sof      <= RegMm2sCmd_Sof;
         Mm2sCmd_Eof      <= RegMm2sCmd_Eof;
         Mm2sCmd_Keyhole  <= RegMm2sCmd_Keyhole;
+        Mm2sCmd_App      <= (others => '0');
         RegMm2sRes_Valid <= Mm2sRes_Valid;
         Mm2sRes_Ready    <= RegMm2sRes_Ready;
         RegMm2s_Stopped  <= Mm2s_Stopped;
@@ -438,6 +471,7 @@ begin
         S2mmCmd_Addr     <= RegS2mmCmd_Addr;
         S2mmCmd_Length   <= RegS2mmCmd_Length;
         S2mmCmd_Keyhole  <= RegS2mmCmd_Keyhole;
+        S2mmSts_Ready    <= '0';
         RegS2mmRes_Valid <= S2mmRes_Valid;
         S2mmRes_Ready    <= RegS2mmRes_Ready;
         RegS2mm_Stopped  <= S2mm_Stopped;
@@ -493,7 +527,9 @@ begin
                 IncludeMm2s_g => IncludeMm2s_g,
                 IncludeS2mm_g => IncludeS2mm_g,
                 AddrWidth_g   => AddrWidth_g,
-                LengthWidth_g => LengthWidth_g
+                LengthWidth_g => LengthWidth_g,
+                App_g         => Streams_c,
+                UseRxLength_g => RxLength_c
             )
             port map (
                 Clk             => Clk,
@@ -519,6 +555,7 @@ begin
                 Mm2sCmd_Sof     => Mm2sCmd_Sof,
                 Mm2sCmd_Eof     => Mm2sCmd_Eof,
                 Mm2sCmd_Keyhole => Mm2sCmd_Keyhole,
+                Mm2sCmd_App     => Mm2sCmd_App,
                 Mm2sRes_Valid   => Mm2sRes_Valid,
                 Mm2sRes_Ready   => Mm2sRes_Ready,
                 Mm2sRes_Bytes   => Mm2sRes_Bytes,
@@ -549,6 +586,9 @@ begin
                 S2mmRes_Sof     => S2mmRes_Sof,
                 S2mmRes_Eof     => S2mmRes_Eof,
                 S2mmRes_Err     => S2mmRes_Err,
+                S2mmSts_Valid   => S2mmSts_Valid,
+                S2mmSts_Ready   => S2mmSts_Ready,
+                S2mmSts_App     => S2mmSts_App,
                 M_Axi_AwAddr    => M_AxiSg_AwAddr,
                 M_Axi_AwLen     => M_AxiSg_AwLen,
                 M_Axi_AwSize    => M_AxiSg_AwSize,
@@ -630,7 +670,8 @@ begin
                 BufferBeats_g => Mm2sBufferBeats_g,
                 ReadBursts_g  => Mm2sReadBursts_g,
                 -- Scatter/Gather Mode joins the buffers of a packet (architecture section 5)
-                Join_g        => IncludeSg_g
+                Join_g        => IncludeSg_g,
+                Control_g     => Streams_c
             )
             port map (
                 Clk           => Clk,
@@ -642,6 +683,7 @@ begin
                 Cmd_Sof       => Mm2sCmd_Sof,
                 Cmd_Eof       => Mm2sCmd_Eof,
                 Cmd_Keyhole   => Mm2sCmd_Keyhole,
+                Cmd_App       => Mm2sCmd_App,
                 Res_Valid     => Mm2sRes_Valid,
                 Res_Ready     => Mm2sRes_Ready,
                 Res_Bytes     => Mm2sRes_Bytes,
@@ -669,6 +711,11 @@ begin
                 M_Mm2s_Last   => M_Mm2s_Last,
                 M_Mm2s_Valid  => M_Mm2s_Valid,
                 M_Mm2s_Ready  => M_Mm2s_Ready,
+                M_Cntrl_Data  => M_Cntrl_Data,
+                M_Cntrl_Keep  => M_Cntrl_Keep,
+                M_Cntrl_Last  => M_Cntrl_Last,
+                M_Cntrl_Valid => M_Cntrl_Valid,
+                M_Cntrl_Ready => M_Cntrl_Ready,
                 Ecc_Sec       => Mm2sEcc_Sec,
                 Ecc_Ded       => Mm2sEcc_Ded,
                 EccInj_Valid  => Mm2sEccInj,
@@ -701,6 +748,10 @@ begin
         M_Mm2s_Keep       <= (others => '0');
         M_Mm2s_Last       <= '0';
         M_Mm2s_Valid      <= '0';
+        M_Cntrl_Data      <= (others => '0');
+        M_Cntrl_Keep      <= (others => '0');
+        M_Cntrl_Last      <= '0';
+        M_Cntrl_Valid     <= '0';
     end generate;
 
     -- *** S2MM channel (S2-1, S2-2) ***
@@ -715,7 +766,8 @@ begin
                 BurstBeats_g  => S2mmBurstBeats_g,
                 BufferBeats_g => S2mmBufferBeats_g,
                 -- Scatter/Gather Mode splits a packet at the end of every buffer (architecture section 5)
-                Split_g       => IncludeSg_g
+                Split_g       => IncludeSg_g,
+                Status_g      => Streams_c
             )
             port map (
                 Clk           => Clk,
@@ -739,6 +791,14 @@ begin
                 S_S2mm_Last   => S_S2mm_Last,
                 S_S2mm_Valid  => S_S2mm_Valid,
                 S_S2mm_Ready  => S_S2mm_Ready,
+                S_Sts_Data    => S_Sts_Data,
+                S_Sts_Keep    => S_Sts_Keep,
+                S_Sts_Last    => S_Sts_Last,
+                S_Sts_Valid   => S_Sts_Valid,
+                S_Sts_Ready   => S_Sts_Ready,
+                Sts_Valid     => S2mmSts_Valid,
+                Sts_Ready     => S2mmSts_Ready,
+                Sts_App       => S2mmSts_App,
                 M_Axi_AwAddr  => M_AxiS2mm_AwAddr,
                 M_Axi_AwLen   => M_AxiS2mm_AwLen,
                 M_Axi_AwSize  => M_AxiS2mm_AwSize,
@@ -777,6 +837,9 @@ begin
         S2mmEcc_Sec       <= (others => '0');
         S2mmEcc_Ded       <= (others => '0');
         S_S2mm_Ready      <= '0';
+        S_Sts_Ready       <= '0';
+        S2mmSts_Valid     <= '0';
+        S2mmSts_App       <= (others => '0');
         M_AxiS2mm_AwAddr  <= (others => '0');
         M_AxiS2mm_AwLen   <= (others => '0');
         M_AxiS2mm_AwSize  <= (others => '0');

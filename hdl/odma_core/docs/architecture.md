@@ -83,7 +83,7 @@ flag `Res_Sof` of `odma_s2mm` (S2-SG-02).
 
 The channels and the engine report their ECC events in their own bit order; `odma_core` maps them to the indices of
 the extension window (`odma_registers` architecture, section 8) with the constants `EccMm2sData_c` to
-`EccMm2sResp_c`, `EccSgLo_c` and the function `eccIndex`:
+`EccMm2sResp_c`, `EccSgLo_c`, `EccMm2sCtrl_c`, `EccS2mmSts_c` and the function `eccIndex`:
 
 | Index | Module bit | Buffer |
 | --- | --- | --- |
@@ -97,7 +97,9 @@ the extension window (`odma_registers` architecture, section 8) with the constan
 | 7 | engine bit 1 | S2MM descriptor buffer (`IncludeSg_g`) |
 | 8 | engine bit 2 | Read data buffer of the descriptor port, `olo_ft_axi_master_simple` (`IncludeSg_g`) |
 | 9 | engine bit 3 | Write data buffer of the descriptor port, `olo_ft_axi_master_simple` (`IncludeSg_g`) |
-| 10 to 15 | none | '0' (reserved) |
+| 10 | MM2S bit 3 | MM2S control buffer (`IncludeSg_g` and `StsCntrlStrm_g`) |
+| 11 | S2MM bit 3 | S2MM status buffer (`IncludeSg_g` and `StsCntrlStrm_g`) |
+| 12 to 15 | none | '0' (reserved) |
 
 The injection strobes take the same map in the opposite direction; `EccInj_Double` and `EccInj_Data` go to both
 channels and to the engine.
@@ -145,8 +147,6 @@ Assertions of severity failure stop the elaboration of an inconsistent configura
 | --- | --- |
 | `coreConfigError` of `odma_pkg` (address and length width, power-of-two widths, stream not wider than the memory, burst sizes, buffers of at least two bursts, MM2S read bursts in flight) | The prefix `odma_core:` followed by the message of the function, which names the generic |
 | `IncludeMm2s_g` or `IncludeS2mm_g` | `IncludeMm2s_g or IncludeS2mm_g must be true` |
-| not `StsCntrlStrm_g` and not `UseRxLength_g` | `StsCntrlStrm_g and UseRxLength_g must be false, the control and status streams are not implemented` |
-| not `MicroDma_g` | `MicroDma_g must be false, the micro DMA configuration is not implemented` |
 
 `lint/synth_check.py` elaborates and synthesises the core in its boundary configurations, in DR mode and in SG mode,
 and checks that each inconsistent configuration stops with its message.
@@ -157,3 +157,31 @@ The core adds no clock cycle to the data and command paths: their timing is that
 architecture section 9, the architectures of `odma_mm2s`, `odma_s2mm` and `odma_sg`). The packet start pulse follows
 the first beat of a packet by one clock cycle; the delay timer counts in units of 125 clock cycles, so the cycle is
 not visible in `IRQDelaySts`.
+
+## 11. Phase c: control and status streams, micro DMA
+
+The core derives the functions of phase c from its generics (architecture section 6, specification CO-CF-04):
+
+| Constant | Value | Use |
+| --- | --- | --- |
+| `Streams_c` | `IncludeSg_g` and `StsCntrlStrm_g` | `App_g` of `odma_sg`, `Control_g` of `odma_mm2s`, `Status_g` of `odma_s2mm`; `EXT_CONFIG.StsCntrlStrm` |
+| `RxLength_c` | `Streams_c` and `UseRxLength_g` and `IncludeS2mm_g` | `UseRxLength_g` of `odma_sg`; `EXT_CONFIG.UseRxLength` |
+
+`MicroDma_g` goes to `odma_registers` only (`EXT_CONFIG.MicroDma`): the data path of the micro DMA configuration is
+the normal one (architecture D20). The assertions that rejected the three generics are removed; the other checks of
+section 9 stay.
+
+| Connection | From | To |
+| --- | --- | --- |
+| `Mm2sCmd_App` (160 bits) | `odma_sg` | `Cmd_App` of `odma_mm2s` (with the command, SG mode only) |
+| `S2mmSts_Valid`, `S2mmSts_Ready`, `S2mmSts_App` | `odma_s2mm` (S2-3) | The S2MM engine of `odma_sg` |
+| `M_Cntrl_*` | `odma_mm2s` (MM-3) | Core ports |
+| `S_Sts_*` | Core ports | `odma_s2mm` (S2-3) |
+| `Cntrl_RstOut`, `Sts_RstOut` | `Mm2s_RstOut`, `S2mm_RstOut` of `odma_registers` | Core ports, with the control and the status stream only; '0' otherwise (CO-CS-01) |
+
+FT buffer indices (section 6): 10 is bit 3 of the MM2S channel (the control buffer), 11 bit 3 of the S2MM channel
+(the status buffer); without the streams both count nothing (CO-CS-06). The indices 12 to 15 stay reserved.
+
+Ports that are not included (section 8): without `Streams_c`, or without the channel of a stream, the control stream
+outputs `M_Cntrl_Valid`, `_Last`, `_Data`, `_Keep` and `Cntrl_RstOut` are '0', and `S_Sts_Ready` and `Sts_RstOut`
+are '0'. In DR mode `Mm2sCmd_App` is 0 and the status output of `odma_s2mm` is not taken.

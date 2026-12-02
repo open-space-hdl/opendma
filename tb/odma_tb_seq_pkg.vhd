@@ -47,7 +47,9 @@ package odma_tb_seq_pkg is
 
     -- Executes the sequence file fileName (commands in hdl/odma_pkg/docs/architecture.md, section 3.3).
     -- Register accesses go to AXI4-Lite VVC axiliteIdx, S packets to AXI4-Stream VVC txIdx, E packets
-    -- to AXI4-Stream VVC rxIdx; timeouts count periods of clkPeriod.
+    -- to AXI4-Stream VVC rxIdx; with the control and status streams (phase c) C packets (control packets
+    -- expected) to AXI4-Stream VVC cntrlIdx and U packets (status packets sent) to AXI4-Stream VVC stsIdx,
+    -- -1 where the bench has none; timeouts count periods of clkPeriod.
     procedure odmaSequence (
         constant fileName   : in    string;
         signal AxiliteVvct  : inout bitvis_vip_axilite.td_target_support_pkg.t_vvc_target_record;
@@ -57,7 +59,9 @@ package odma_tb_seq_pkg is
         constant rxIdx      : in    natural;
         signal Mm2sIrq      : in    std_logic;
         signal S2mmIrq      : in    std_logic;
-        constant clkPeriod  : in    time);
+        constant clkPeriod  : in    time;
+        constant cntrlIdx   : in    integer := -1;
+        constant stsIdx     : in    integer := -1);
 
     -- Writes the ranges of a memory image file into instance idx of the memory models
     procedure odmaLoadImage (
@@ -154,7 +158,9 @@ package body odma_tb_seq_pkg is
         constant rxIdx      : in    natural;
         signal Mm2sIrq      : in    std_logic;
         signal S2mmIrq      : in    std_logic;
-        constant clkPeriod  : in    time) is
+        constant clkPeriod  : in    time;
+        constant cntrlIdx   : in    integer := -1;
+        constant stsIdx     : in    integer := -1) is
         file F_v : text;
 
         variable Status_v   : file_open_status;
@@ -299,7 +305,7 @@ package body odma_tb_seq_pkg is
                                     Scope_c);
                     end if;
 
-                when 'S' | 'E' =>
+                when 'S' | 'E' | 'C' | 'U' =>
                     ByteCnt_v := 0;
 
                     loop
@@ -316,6 +322,14 @@ package body odma_tb_seq_pkg is
 
                     if ByteCnt_v = 0 then
                         alert(TB_ERROR, ctx & ": packet without bytes", Scope_c);
+                    elsif (Cmd_v = 'C' and cntrlIdx < 0) or (Cmd_v = 'U' and stsIdx < 0) then
+                        alert(TB_ERROR, ctx & ": no control or status stream VVC in this bench", Scope_c);
+                    elsif Cmd_v = 'C' then
+                        -- A control packet expected on the control stream
+                        axistream_expect(AxisVvct, cntrlIdx, Bytes_v(0 to ByteCnt_v - 1), ctx);
+                    elsif Cmd_v = 'U' then
+                        -- A status packet sent on the status stream
+                        axistream_transmit(AxisVvct, stsIdx, Bytes_v(0 to ByteCnt_v - 1), ctx);
                     elsif Cmd_v = 'S' then
                         axistream_transmit(AxisVvct, txIdx, Bytes_v(0 to ByteCnt_v - 1), ctx);
                         -- The command index of the packet, for a T command
@@ -334,6 +348,12 @@ package body odma_tb_seq_pkg is
                     await_completion(AxiliteVvct, axiliteIdx, 1 ms, ctx);
                     await_completion(AxisVvct, txIdx, to_integer(unsigned(Nums_v(0))) * clkPeriod, ctx);
                     await_completion(AxisVvct, rxIdx, to_integer(unsigned(Nums_v(0))) * clkPeriod, ctx);
+                    if cntrlIdx >= 0 then
+                        await_completion(AxisVvct, cntrlIdx, to_integer(unsigned(Nums_v(0))) * clkPeriod, ctx);
+                    end if;
+                    if stsIdx >= 0 then
+                        await_completion(AxisVvct, stsIdx, to_integer(unsigned(Nums_v(0))) * clkPeriod, ctx);
+                    end if;
 
                 when 'T' =>
                     if NumCnt_v < 2 then

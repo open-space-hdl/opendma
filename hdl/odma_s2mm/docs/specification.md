@@ -10,7 +10,7 @@ through the same internal interface (command, result, run, drain, stopped; modul
 section 3).
 
 This specification covers phases a and b: one packet per transfer, with `Split_g` (Scatter/Gather Mode) packets
-spread over several buffers, and keyhole writes. The status stream S2-3 (phase c) follows.
+spread over several buffers, and keyhole writes; and phase c: the status stream S2-3 with `Status_g` (section 3.8).
 
 ## 2. Partner behaviour
 
@@ -20,6 +20,9 @@ spread over several buffers, and keyhole writes. The status stream S2-3 (phase c
 | `M_AxiS2mm_*` | Memory through an AXI4 interconnect | Accepts write bursts in any order of ready; answers every burst with one response in the order of the bursts (no IDs), OKAY, SLVERR or DECERR |
 | Command, result, run, drain, stopped | `odma_registers` (DR mode), `odma_sg` (SG mode) | Present one command at a time, possibly long before the packet arrives (SG mode: the engine presents the next command while the channel still works on the previous one, and it waits at the interface until the channel takes it; DR mode: the next command only after the result); take the results in the order of the commands; lower `Run` to halt, also after every result with an error (architecture D7), and raise `Drain` for a soft reset |
 | Write master | `olo_ft_axi_master_full` at 4.8.0-ft.2 | Takes write data only after the command (alignment); writes the bytes of a command of 1 to 2**`LengthWidth_g` - 1 bytes from any address with strobes; in high-latency mode issues a burst only when its data is buffered, in low-latency mode at once, the data following as it arrives; signals `Wr_Done`, or `Wr_Error` with the response code of the first failing burst (`Wr_ErrorResp`), per command; with `CmdWr_Fixed` FIXED bursts of at most 16 beats at the AXI word of the address, the bytes packed from lane 0; at least four clock cycles per command |
+| `S_Sts_*` (phase c) | Status stream peer (AXI4-Stream master) | Sends one status packet per packet of the S2MM stream, in the order of the packets, before, during or after its data packet, six words in the form of PG021 Figure 40 (a flag word, then APP0 to APP4); may pause in a packet; does not wait for `TReady` of the S2MM stream before it sends a status packet |
+| Status packets (phase c) | `odma_sg` (S2MM engine) | Takes one status packet for every descriptor with `RXEOF` it writes, in the order of the packets; takes none for packets that a halt cut off; lowers `Run` only after the status of every completed packet is written |
+| Width converter | `olo_base_wconv_n2xn` at 4.8.0-ft.2 (with `Status_g`) | Collects consecutive input words into one wide output word, the first in the lowest position; with `In_Last` it outputs the collected words with `Out_WordEna` set for them and `Out_Last` |
 | Stream split | `olo_base_stream_split` at 4.8.0-ft.2 (with `Split_g`) | Cuts the packets into segments of a size in bytes taken from its command input; every segment starts in lane 0, ends with `Out_Last` and is full except its last beat; `Out_InLast` on the last beat of the segment in which the packet ends; takes no input beat while no segment is active; a packet without bytes gives one beat with `Out_Be` all '0'; the segment command must not depend combinationally on `In_Ready` or the outputs |
 
 ## 3. Requirements
@@ -87,6 +90,17 @@ spread over several buffers, and keyhole writes. The status stream S2-3 (phase c
 | S2-SG-03 | With `Split_g`, when no next command is available for the rest of a packet, the rest shall wait at the stream input (`S_S2mm_Ready` = '0') until the next command arrives; a packet that starts while no command is active waits in the same way. | `DESCMGMT.TAIL` |
 | S2-SG-04 | A command with keyhole shall write its buffer with FIXED bursts of at most 16 beats at the command address with the bits below the memory data width cleared, every write of the transfer at that address, the bytes packed from lane 0 as for an incrementing write of the same number of memory words, in DR mode and in Scatter/Gather Mode; S2-WR-04 does not apply, because every beat accesses the memory word at that address, which lies in the address space. | `*_DMACR.Keyhole` |
 
+### 3.8 Status stream (S2-3, phase c)
+
+| ID | Requirement | PG021 items |
+| --- | --- | --- |
+| S2-SS-01 | With `Status_g` the channel shall have a status stream port, an AXI4-Stream slave with 32 data bits, `TKeep` and `TLast`, ready while it can store the words of a status packet and `Drain` is '0', also while the channel is halted; the channel shall hold at least four status packets that the engine has not taken. | `STRM.STS` |
+| S2-SS-02 | The channel shall offer the status packets on its status output (`Sts_Valid`, `Sts_Ready`, `Sts_App`) in the order they arrive: words 2 to 6 of a packet as APP0 to APP4, 0 for the APP words that a shorter packet does not carry; the first word, words after the sixth and `TKeep` shall not be evaluated (interpretation I16). | `STRM.STS`, `DESC.S2MM_APP`, `DESC.S2MM_APP4` |
+| S2-SS-03 | The channel shall count the packets whose first beat the S2MM stream port accepts and that have not taken a status packet through the status output. When `Run` rises, the status packets of that many packets shall be dropped, those in the status buffer at once and the others when they arrive, before a status packet is offered again (interpretation I17). | `STRM.STS` |
+| S2-SS-04 | While `Drain` is '1' the status stream port shall not be ready and no status packet shall be offered; after `Rst` the status buffer shall be empty and the counts of S2-SS-03 zero. | `S2MM_DMACR.Reset`, `RST.HARD` |
+| S2-SS-05 | The status buffer shall be protected by SECDED ECC like the buffers of S2-FT-01, on bit 3 of `Ecc_Sec`, `Ecc_Ded` and `EccInj_Valid`. | none (architecture P5) |
+| S2-SS-06 | Without `Status_g` the status stream port shall not be ready, the status output shall offer nothing, bit 3 of the ECC ports shall be '0', and the channel shall work as in sections 3.1 to 3.7. | `STRM.STS` |
+
 ## 4. Interpretations
 
 | ID | PG021 | OpenDMA |
@@ -100,6 +114,8 @@ spread over several buffers, and keyhole writes. The status stream S2-3 (phase c
 | S3 | A double error in a buffer is not part of PG021 | The data is written as read from the buffer and counted (S2-FT-01, extension window); the result is not changed |
 | S4 | A buffer length of 0 is an internal error of a descriptor in Scatter/Gather Mode (Table 38, `DMAIntErr`) | The channel ends a command of length 0 without a write and with the internal error code (S2-WR-06); the register interface of DR mode never issues one |
 | I14 | Tables 7 and 17 (`DMASlvErr`, `DMADecErr`): the flags for SLVERR and DECERR; an EXOKAY response is not described | EXOKAY to an access that did not request exclusive access is a protocol violation of the slave; it counts as a slave error (S2-RS-05). Observable: an EXOKAY write response sets `DMASlvErr` |
+| I16 | Figure 40 shows a status packet of six words; other lengths are not described | Words 2 to 6 are APP0 to APP4, missing words 0, later words discarded, `TKeep` not evaluated (S2-SS-02) |
+| I17 | The status packets of packets that a halt cut off or discarded are not described | They are dropped when the channel starts again, so every later packet gets its own status packet (S2-SS-03). Observable: after a halt that cut a packet and a start without a soft reset, the descriptor with `RXEOF` of the next packet holds the status packet sent for that next packet |
 | SGI-13 | Table 38 (`S2MM_STATUS.RXSOF`, `RXEOF`): `RXSOF` marks the buffer that holds the start of a packet; a packet without bytes is not described | A packet without bytes (only a last beat without valid bytes) starts and ends in one buffer: its result carries 0 bytes, the start and the end of packet (S2-SG-02). Observable: a status word with 0 transferred bytes and `RXSOF` and `RXEOF` set |
 | SGI-14 | Table 38 (`S2MM_STATUS.RXSOF`): the start of packet of a descriptor that receives no byte and no end of packet is not described | A transfer that ends without data and without the end of a packet (a buffer length of 0, a buffer beyond the top of the address space, a transfer that has not started) belongs to no packet: its result carries neither the start nor the end of packet (S2-SG-02). Observable: the status of an S2MM descriptor with a buffer length of 0 or beyond the top of the address space has `RXSOF` = 0 |
 | SGI-15 | Tables 16 and 17 (`S2MM_DMACR.RS`, `S2MM_DMASR.Halted`, the error flags), Table 38 (`S2MM_STATUS`): which buffers the channel has written when a write error halts it is not described | The channel accepts the next command while the write responses of the transfer before it are outstanding (S2-RS-06). When such a response reports an error, the next transfer issues no further write and ends with the halt that follows the error, without the end of packet, also when its packet has ended in it (S2-RS-03, S2-RS-04, S2-HA-01). When the packet of the failed buffer continues in the next buffer, that buffer can already hold bytes of the packet, its result has no start of packet, and the rest of the packet is discarded; when the failed buffer ended its packet, the next buffer can already hold the start of the next packet, and its result has the start of packet. Observable: after an S2MM write error, memory beyond the failing buffer can hold bytes of the same or of the next packet in the buffer of the next command, whose result has the bytes written, the start of packet as received, no end of packet and no error |
@@ -124,4 +140,5 @@ spread over several buffers, and keyhole writes. The status stream S2-3 (phase c
 | `StreamWidth_g` | 8, 16, ..., `MemWidth_g` | Data bits of the stream |
 | `BurstBeats_g` | 2, 4, ..., 256 | Longest write burst |
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | Depth of the data buffer in stream beats |
+| `Status_g` | boolean, default false | Phase c: the status stream S2-3 (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) |
 | `Split_g` | boolean, default false | true: the stream split of packets over several buffers (Scatter/Gather Mode, S2-SG-01, S2-SG-03); false: a packet longer than the buffer is an overflow (S2-RS-02), as in DR mode |

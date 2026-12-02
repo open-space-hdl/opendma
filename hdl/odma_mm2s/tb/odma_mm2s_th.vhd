@@ -7,7 +7,8 @@
 -- Description
 ---------------------------------------------------------------------------------------------------
 -- Test harness of odma_mm2s: the DUT, the AXI memory model on the read port, a stream checker with
--- TReady control on the stream port, and monitors of the results and of the AXI4 port.
+-- TReady control on the stream port, and monitors of the results and of the AXI4 port; with
+-- Control_g a control stream sink that logs the control packets (phase c).
 --
 -- Documentation: hdl/odma_mm2s/docs/verification_plan.md
 
@@ -43,7 +44,8 @@ entity odma_mm2s_th is
         BurstBeats_g  : positive;
         BufferBeats_g : positive;
         ReadBursts_g  : positive;
-        Join_g        : boolean
+        Join_g        : boolean;
+        Control_g     : boolean := false
     );
     port (
         Clk          : out   std_logic;
@@ -51,19 +53,24 @@ entity odma_mm2s_th is
         Cmd_Ready    : out   std_logic;
         Cmd_Addr     : in    std_logic_vector(63 downto 0);
         Cmd_Length   : in    natural;
+        Cmd_Sof      : in    std_logic                      := '1';
         Cmd_Eof      : in    std_logic;
         Cmd_Keyhole  : in    std_logic;
+        Cmd_App      : in    std_logic_vector(159 downto 0) := (others => '0');
         Res_Ready    : in    std_logic;
         Run          : in    std_logic;
         Drain        : in    std_logic;
         RstIn        : in    std_logic;                      -- '1': reset of the DUT (the core reset)
         Stopped      : out   std_logic;
         Ready        : in    ReadyCfg_r;
+        CntrlReady   : in    ReadyCfg_r                     := ReadyAlways_c;
         StreamClear  : in    std_logic;                      -- A change restarts the stream counters and the checker
         FixedAddr    : in    std_logic_vector(63 downto 0);  -- Expected address of FIXED bursts
-        EccInjValid  : in    std_logic_vector(2 downto 0);
+        EccInjValid  : in    std_logic_vector(3 downto 0);
         EccInjDouble : in    std_logic;
         EccInjData   : in    std_logic;
+        -- Control packet n at index n mod MaxCntrl_c (updated per packet only)
+        CntrlLog     : out   Cntrl_a;
         Obs          : out   Obs_r
     );
 end entity;
@@ -80,33 +87,39 @@ architecture sim of odma_mm2s_th is
     signal DutRst : std_logic;
 
     -- DUT
-    signal DutAddr   : std_logic_vector(AddrWidth_g - 1 downto 0);
-    signal DutLength : std_logic_vector(LengthWidth_g - 1 downto 0);
-    signal Res_Valid : std_logic;
-    signal Res_Bytes : std_logic_vector(LengthWidth_g - 1 downto 0);
-    signal Res_Eof   : std_logic;
-    signal Res_Err   : XferErr_t;
-    signal ArAddr    : std_logic_vector(AddrWidth_g - 1 downto 0);
-    signal ArLen     : std_logic_vector(7 downto 0);
-    signal ArSize    : std_logic_vector(2 downto 0);
-    signal ArBurst   : std_logic_vector(1 downto 0);
-    signal ArLock    : std_logic;
-    signal ArCache   : std_logic_vector(3 downto 0);
-    signal ArProt    : std_logic_vector(2 downto 0);
-    signal ArValid   : std_logic;
-    signal ArReady   : std_logic;
-    signal RData     : std_logic_vector(MemWidth_g - 1 downto 0);
-    signal RResp     : std_logic_vector(1 downto 0);
-    signal RLast     : std_logic;
-    signal RValid    : std_logic;
-    signal RReady    : std_logic;
-    signal S_Data    : std_logic_vector(StreamWidth_g - 1 downto 0);
-    signal S_Keep    : std_logic_vector(KeepWidth_c - 1 downto 0);
-    signal S_Last    : std_logic;
-    signal S_Valid   : std_logic;
-    signal S_Ready   : std_logic := '0';
-    signal EccSec    : std_logic_vector(2 downto 0);
-    signal EccDed    : std_logic_vector(2 downto 0);
+    signal DutAddr    : std_logic_vector(AddrWidth_g - 1 downto 0);
+    signal DutLength  : std_logic_vector(LengthWidth_g - 1 downto 0);
+    signal Res_Valid  : std_logic;
+    signal Res_Bytes  : std_logic_vector(LengthWidth_g - 1 downto 0);
+    signal Res_Eof    : std_logic;
+    signal Res_Err    : XferErr_t;
+    signal ArAddr     : std_logic_vector(AddrWidth_g - 1 downto 0);
+    signal ArLen      : std_logic_vector(7 downto 0);
+    signal ArSize     : std_logic_vector(2 downto 0);
+    signal ArBurst    : std_logic_vector(1 downto 0);
+    signal ArLock     : std_logic;
+    signal ArCache    : std_logic_vector(3 downto 0);
+    signal ArProt     : std_logic_vector(2 downto 0);
+    signal ArValid    : std_logic;
+    signal ArReady    : std_logic;
+    signal RData      : std_logic_vector(MemWidth_g - 1 downto 0);
+    signal RResp      : std_logic_vector(1 downto 0);
+    signal RLast      : std_logic;
+    signal RValid     : std_logic;
+    signal RReady     : std_logic;
+    signal S_Data     : std_logic_vector(StreamWidth_g - 1 downto 0);
+    signal S_Keep     : std_logic_vector(KeepWidth_c - 1 downto 0);
+    signal S_Last     : std_logic;
+    signal S_Valid    : std_logic;
+    signal S_Ready    : std_logic := '0';
+    signal EccSec     : std_logic_vector(3 downto 0);
+    signal EccDed     : std_logic_vector(3 downto 0);
+    signal C_Data     : std_logic_vector(31 downto 0);
+    signal C_Keep     : std_logic_vector(3 downto 0);
+    signal C_Last     : std_logic;
+    signal C_Valid    : std_logic;
+    signal C_Ready    : std_logic := '0';
+    signal CntrlLog_i : Cntrl_a   := (others => (others => '0'));
 
     -- Unused write side of the memory model
     signal AwAddr  : std_logic_vector(AddrWidth_g - 1 downto 0)    := (others => '0');
@@ -137,15 +150,19 @@ architecture sim of odma_mm2s_th is
                              ArFixLong  => 0,
                              ArFixAddr  => 0,
                              EccSec     => (others => 0),
-                              EccDed     => (others => 0)
-                          );
+                              EccDed     => (others => 0),
+                              CntrlBeats => 0,
+                             CntrlCount => 0,
+                             CntrlErr   => 0
+                         );
 
 begin
 
-    Clk_i <= not Clk_i after ClkPeriod_c / 2;
-    Rst   <= '1', '0' after 10 * ClkPeriod_c;
-    Clk   <= Clk_i;
-    Obs   <= Obs_i;
+    Clk_i    <= not Clk_i after ClkPeriod_c / 2;
+    Rst      <= '1', '0' after 10 * ClkPeriod_c;
+    Clk      <= Clk_i;
+    Obs      <= Obs_i;
+    CntrlLog <= CntrlLog_i;
 
     DutAddr   <= Cmd_Addr(AddrWidth_g - 1 downto 0);
     DutLength <= std_logic_vector(to_unsigned(Cmd_Length, LengthWidth_g));
@@ -164,7 +181,8 @@ begin
             BurstBeats_g  => BurstBeats_g,
             BufferBeats_g => BufferBeats_g,
             ReadBursts_g  => ReadBursts_g,
-            Join_g        => Join_g
+            Join_g        => Join_g,
+            Control_g     => Control_g
         )
         port map (
             Clk           => Clk_i,
@@ -173,9 +191,10 @@ begin
             Cmd_Ready     => Cmd_Ready,
             Cmd_Addr      => DutAddr,
             Cmd_Length    => DutLength,
-            Cmd_Sof       => One,
+            Cmd_Sof       => Cmd_Sof,
             Cmd_Eof       => Cmd_Eof,
             Cmd_Keyhole   => Cmd_Keyhole,
+            Cmd_App       => Cmd_App,
             Res_Valid     => Res_Valid,
             Res_Ready     => Res_Ready,
             Res_Bytes     => Res_Bytes,
@@ -203,6 +222,11 @@ begin
             M_Mm2s_Last   => S_Last,
             M_Mm2s_Valid  => S_Valid,
             M_Mm2s_Ready  => S_Ready,
+            M_Cntrl_Data  => C_Data,
+            M_Cntrl_Keep  => C_Keep,
+            M_Cntrl_Last  => C_Last,
+            M_Cntrl_Valid => C_Valid,
+            M_Cntrl_Ready => C_Ready,
             Ecc_Sec       => EccSec,
             Ecc_Ded       => EccDed,
             EccInj_Valid  => EccInjValid,
@@ -291,6 +315,26 @@ begin
     end process;
 
     -----------------------------------------------------------------------------------------------
+    -- TReady of the control stream sink (phase c)
+    -----------------------------------------------------------------------------------------------
+    p_cntrl_ready : process (Clk_i) is
+        variable Seed1_v : positive := 23;
+        variable Seed2_v : positive := 901;
+        variable Rand_v  : real;
+    begin
+        if rising_edge(Clk_i) then
+            uniform(Seed1_v, Seed2_v, Rand_v);
+            if CntrlReady.Hold = '1' then
+                C_Ready <= '0';
+            elsif Rand_v * 100.0 < real(CntrlReady.Percent) then
+                C_Ready <= '1';
+            else
+                C_Ready <= '0';
+            end if;
+        end if;
+    end process;
+
+    -----------------------------------------------------------------------------------------------
     -- Monitors and stream checker
     -----------------------------------------------------------------------------------------------
     p_monitor : process (Clk_i) is
@@ -307,6 +351,9 @@ begin
         variable Bytes_v    : natural;
         variable Gap_v      : boolean;
         variable Exp_v      : natural;
+        -- Control packet in progress
+        variable CWord_v    : natural := 0;
+        variable CPkt_v     : std_logic_vector(191 downto 0);
 
         procedure streamError (msg : string) is
         begin
@@ -443,8 +490,34 @@ begin
                 end if;
             end if;
 
+            -- Control stream: six beats per packet, TKeep "1111", TLast on the sixth only (MM-CS-02); no beat without
+            -- Control_g (MM-CS-07)
+            if C_Valid = '1' and not Control_g then
+                O_v.CntrlErr := O_v.CntrlErr + 1;
+                alert(ERROR, "control stream: TValid without Control_g");
+            end if;
+            -- A reset of the DUT abandons a control packet in progress
+            if DutRst = '1' then
+                CWord_v := 0;
+            end if;
+            if C_Valid = '1' and C_Ready = '1' and Control_g then
+                O_v.CntrlBeats                                := O_v.CntrlBeats + 1;
+                CPkt_v(32 * CWord_v + 31 downto 32 * CWord_v) := C_Data;
+                if C_Keep /= "1111" or (C_Last = '1') /= (CWord_v = 5) then
+                    O_v.CntrlErr := O_v.CntrlErr + 1;
+                    alert(ERROR, "control stream: TKeep or TLast on word " & to_string(CWord_v));
+                end if;
+                if CWord_v = 5 or C_Last = '1' then
+                    CntrlLog_i(O_v.CntrlCount mod MaxCntrl_c) <= CPkt_v;
+                    O_v.CntrlCount                            := O_v.CntrlCount + 1;
+                    CWord_v                                   := 0;
+                else
+                    CWord_v := CWord_v + 1;
+                end if;
+            end if;
+
             -- ECC events
-            for i in 0 to 2 loop
+            for i in 0 to 3 loop
                 if EccSec(i) = '1' then
                     O_v.EccSec(i) := O_v.EccSec(i) + 1;
                 end if;

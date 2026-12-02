@@ -9,7 +9,8 @@ command. The channel executes the commands of the register interface (DR mode) a
 `odma_registers`, section 3).
 
 This specification covers phases a and b: transfers that are one packet each, with `Join_g` (Scatter/Gather Mode)
-packets of several commands, and keyhole reads. The control stream MM-3 (phase c) follows.
+packets of several commands, and keyhole reads; and phase c: the control stream MM-3 with `Control_g` (section
+3.8).
 
 ## 2. Partner behaviour
 
@@ -19,6 +20,8 @@ packets of several commands, and keyhole reads. The control stream MM-3 (phase c
 | `M_Mm2s_*` | Stream peer (AXI4-Stream slave) | May hold `TReady` low for any time, also forever; expects `TLast` on the last beat of a packet and `TKeep` contiguous from lane 0 in the last beat |
 | Command, result, run, drain, stopped | `odma_registers` (DR mode), `odma_sg` (SG mode) | DR mode: one command at a time, every command one packet. SG mode: up to two commands ahead, a packet over several commands from the one with the start to the one with the end of packet; on a halt or an error no further command, so a packet can stay without its end. Both take every result at once, lower `Run` to halt and raise `Drain` for a soft reset (module architecture of `odma_registers`, sections 4 and 6) |
 | Read master | `olo_ft_axi_master_full` at 4.8.0-ft.2 | Accepts a command of 1 to 2**`LengthWidth_g` - 1 bytes at any address; delivers the bytes right-aligned from lane 0 with `Rd_Last` on the last word; signals `Rd_Done`, or `Rd_Error` with the response code of the first failing beat (`Rd_ErrorResp`), per command when the AXI reads are complete, before the data is consumed; with `CmdRd_Fixed` FIXED bursts of at most 16 beats at the AXI word of the address, the bytes packed from lane 0; with high-latency commands a read burst only when its internal FIFO (`IntFifoDepth_g` memory words) can hold all its beats, at most `AxiMaxOpenTransactions_g` bursts open; at least four clock cycles per command; no abort of an accepted command |
+| `M_Cntrl_*` (phase c) | Control stream peer (AXI4-Stream slave) | May hold `TReady` low for any time; takes the control packet of a packet before, during or after its data packet; expects six words per packet with `TLast` on the last |
+| Width converter | `olo_base_wconv_xn2n` at 4.8.0-ft.2 (with `Control_g`) | Sends a wide input word as consecutive output words, the lowest first, with `Out_Last` on the last word when `In_Last` is set; takes the next input word when the last output word is accepted |
 | Stream join | `olo_base_stream_join` at 4.8.0-ft.2 (with `Join_g`) | Packs the valid bytes of the input beats (`In_Be` contiguous from lane 0) into full beats, the last beat of a packet partial; holds up to one beat of bytes until the next input beat or `In_Last`; an empty beat with `In_Last` ends the packet with `Out_Last` on the bytes held; registered outputs; `Rst` clears the held bytes |
 
 ## 3. Requirements
@@ -82,6 +85,18 @@ packets of several commands, and keyhole reads. The control stream MM-3 (phase c
 | MM-SG-03 | A command with keyhole shall read its buffer with FIXED bursts of at most 16 beats at the command address with the bits below the memory data width cleared; the stream carries the bytes of the successive read beats in order, packed from lane 0 as for an incrementing read of the same number of memory words, the last beat with the remaining bytes of the length. MM-RD-04 does not apply: every beat accesses the memory word at that address, which lies in the address space. | `*_DMACR.Keyhole` |
 | MM-SG-04 | With `Join_g`, when `Run` falls inside a packet of several commands, the channel shall complete the accepted commands as in MM-HA-01 and set `TLast` on the last beat of the last of them, so that the stream peer sees the packet ended early (interpretation M4); `Stopped` shall rise only after the stream peer has accepted that beat. | `*_DMACR.RS` |
 
+### 3.8 Control stream (MM-3, phase c)
+
+| ID | Requirement | PG021 items |
+| --- | --- | --- |
+| MM-CS-01 | With `Control_g` the channel shall have a control stream port, an AXI4-Stream master with 32 data bits, `TKeep` and `TLast`. | `STRM.CNTRL` |
+| MM-CS-02 | For every accepted command with the start of packet the channel shall send one control packet on the control stream: the word 0xA0000000, then APP0 to APP4 of the command, six beats with all `TKeep` bits set and `TLast` on the sixth (interpretation I15); a command without the start of packet shall give no control packet; the control packets follow the order of their commands. | `STRM.CNTRL`, `DESC.MM2S_APP` |
+| MM-CS-03 | The channel shall hold at least four control packets that the control stream has not taken. A command with the start of packet shall be accepted only while the channel has space for its control packet; the data stream and the results shall not depend on the control stream otherwise, so that a control stream peer that holds `TReady` low stops the channel only at the next command with the start of packet once the control buffer is full. | `STRM.CNTRL` |
+| MM-CS-04 | The control packet of an accepted command shall be sent also when its transfer fails (MM-RD-04, MM-RD-06, MM-ER-01) or a halt ends its packet early (MM-SG-04), and control packets that wait when `Run` falls shall be sent after it (interpretation M5); `Stopped` shall not wait for the control stream. | `STRM.CNTRL` |
+| MM-CS-05 | While `Drain` is '1' the control stream shall send no beat; after `Rst` the control buffer shall be empty. | `MM2S_DMACR.Reset`, `RST.HARD` |
+| MM-CS-06 | The control buffer shall be protected by SECDED ECC like the buffers of MM-FT-01, on bit 3 of `Ecc_Sec`, `Ecc_Ded` and `EccInj_Valid`. | none (architecture P5) |
+| MM-CS-07 | Without `Control_g` the control stream port shall keep its idle values (`TValid`, `TLast` and the data '0'), the control buffer and bit 3 of the ECC ports shall not exist ('0'), and the commands shall be accepted as in sections 3.1 to 3.7. | `STRM.CNTRL` |
+
 ## 4. Interpretations
 
 | ID | PG021 | OpenDMA |
@@ -92,6 +107,7 @@ packets of several commands, and keyhole reads. The control stream MM-3 (phase c
 | M1 | Reads at beat granularity are not described | The other bytes of the first and the last memory word are read and discarded (MM-RD-01, architecture P6) |
 | M2 | A double error in the read data buffer is not part of PG021 | The beat is sent as read from the buffer and counted (MM-FT-01, extension window); the transfer result is not changed, so the register interface keeps its PG021 behaviour |
 | M4 | `RS` = 0 in Scatter/Gather Mode: "AXI4-Stream outs are potentially terminated early" | A packet of several descriptors ends with `TLast` on the last beat of the descriptor in progress (MM-SG-04) |
+| M5 | Section "AXI Control Stream": the control packet of a packet whose transfer fails or ends early is not described | It is sent like any control packet (MM-CS-04); after the error or halt the software resets the core, and the reset outputs restart the stream peers |
 | M3 | A buffer length of 0 is an internal error of a descriptor in Scatter/Gather Mode (Table 31, `DMAIntErr`) | The channel ends a command of length 0 without a read and with the internal error code (MM-RD-06); the register interface of DR mode never issues one |
 | I14 | Tables 7 and 17 (`DMASlvErr`, `DMADecErr`): the flags for SLVERR and DECERR; an EXOKAY response is not described | EXOKAY to an access that did not request exclusive access is a protocol violation of the slave; it counts as a slave error (MM-ER-03). Observable: an EXOKAY read response sets `DMASlvErr` |
 
@@ -116,4 +132,5 @@ packets of several commands, and keyhole reads. The control stream MM-3 (phase c
 | `BurstBeats_g` | 2, 4, ..., 256 | Longest read burst |
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | Depth of the read data buffer in stream beats |
 | `ReadBursts_g` | 2 to 8, default 6 | Read bursts in flight: the depth of the internal FIFO of the read master in bursts (MM-RD-03, MM-RD-07); not a \[PG021\] parameter |
+| `Control_g` | boolean, default false | Phase c: the control stream MM-3 (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) |
 | `Join_g` | boolean, default false | true: the stream join of packets of several commands (Scatter/Gather Mode, MM-SG-01, MM-SG-02, MM-SG-04); false: every command is sent with its own `TKeep` of the last beat, as in DR mode |

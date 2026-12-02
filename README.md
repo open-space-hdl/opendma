@@ -13,15 +13,15 @@ implementation written from the published product guide; it contains no code, te
 
 ## Status
 
-**Technology readiness level: TRL 3** (fully verified by simulation) for Direct Register Mode (phase a) and
-Scatter/Gather Mode (phase b, with packets of several buffers and keyhole transfers). The 1048 tests of the six
+**Technology readiness level: TRL 3** (fully verified by simulation) for Direct Register Mode (phase a), Scatter/Gather
+Mode (phase b, with packets of several buffers and keyhole transfers) and phase c (the control and status streams with
+the user application fields, the check of the receive length, the micro DMA configuration). The 1324 tests of the six
 testbenches pass in GHDL and in QuestaSim with code coverage. They run the programming sequences of both
 modes against an AXI memory model and stream models with random back pressure, error responses of the memory and the
 descriptor port, single and double bit errors injected into every buffer, halts, soft resets and resets at any time.
 Code coverage is closed or every remaining miss is justified ([coverage](docs/coverage.md)). The core has not been
 tested on hardware and has no flight heritage; see [what the levels mean](https://openspacehdl.org/trl/) and the steps
-to the next level in the [roadmap](docs/roadmap.md#technology-readiness). The control and status streams follow in
-phase c.
+to the next level in the [roadmap](docs/roadmap.md#technology-readiness).
 
 ## Documentation
 

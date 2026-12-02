@@ -17,6 +17,7 @@ the register stage or, with Join_g, the stream join olo_base_stream_join, and th
 | `olo_ft_fifo_sync` (two) | MM-1 to MM-2 | Transfer buffer {length, end of packet, code} and response buffer {error code}, 8 entries each |
 | `olo_base_pl_stage` | MM-2 | Register stage of the stream output (without `Join_g`) |
 | `olo_base_stream_join` | MM-2 | Stream join of the buffers of a packet (with `Join_g`, in place of the register stage) |
+| `odma_mm2s_control` | MM-3 | Control stream (phase c, with `Control_g`, section 9): control buffer `olo_ft_fifo_sync` and width converter `olo_base_wconv_xn2n` |
 
 ## 3. Ports of `odma_mm2s`
 
@@ -161,3 +162,43 @@ beat with `TLast`). Every `when others` returns to the first state.
   per burst the read latency of the memory is no longer hidden: with the memory model of the bench, 2 stream beats per
   burst give 128 beats in 252 clock cycles. With a read latency of L clock cycles and T >= 8 stream beats per burst
   the channel keeps one beat per clock cycle up to L = (`ReadBursts_g` - 1) x T - 8 (MM-RD-07).
+
+## 9. Phase c: control stream (MM-3, `odma_mm2s_control`)
+
+### 9.1 Ports and generics
+
+With `Control_g` (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) the channel has the control stream MM-3
+(specification section 3.8). Without `Control_g` the block is not instantiated and its ports keep idle values.
+
+| Port | Width | Direction | Description |
+| --- | --- | --- | --- |
+| `Cmd_App` | 160 | in | APP0 (bits 31 to 0) to APP4 (bits 159 to 128) of the command |
+| `M_Cntrl_Data`, `M_Cntrl_Keep` | 32, 4 | out | Control stream data, `TKeep` all '1' |
+| `M_Cntrl_Last`, `M_Cntrl_Valid`, `M_Cntrl_Ready` | 1 | out, out, in | Control stream handshake, `TLast` on the sixth beat |
+| `Ecc_Sec`, `Ecc_Ded`, `EccInj_Valid` | bit 3 | out, out, in | The control buffer (index 10 of the extension window) |
+
+### 9.2 Structure
+
+| Element | Function |
+| --- | --- |
+| Control buffer, `olo_ft_fifo_sync` | `Width_g` 160, `Depth_g` 4: APP0 to APP4 of up to four control packets; written at the handshake of a command with `Cmd_Sof` = '1' |
+| Width converter, `olo_base_wconv_xn2n` | `InWidth_g` 192, `OutWidth_g` 32: input APP0 to APP4 of the head entry above the flag word 0xA0000000 (bits 31 to 0), `In_Last` '1'; outputs the flag word, APP0, ..., APP4 with `Out_Last` on APP4 and pops the entry when APP4 is taken (MM-CS-02, interpretation I15) |
+| Command gate | `Room` = `In_Ready` of the control buffer. A command with `Cmd_Sof` = '1' passes to MM-1 only while `Room` = '1': the gate forms `Cmd_Valid` towards MM-1 and `Cmd_Ready` of the channel with the same condition, so the handshake of the channel is the handshake of MM-1 and writes the control buffer in the same clock cycle (MM-CS-03). A command without `Cmd_Sof` passes as before |
+| Drain | `M_Cntrl_Valid` and the `Out_Ready` of the converter are '0' while `Drain` = '1' (MM-CS-05); the core reset after the drain clears the buffer and the converter |
+
+The control buffer is written at the command handshake and nowhere else, so every accepted command with the start of
+packet gives exactly one control packet, also when its transfer fails or a halt follows (MM-CS-04, interpretation M5).
+Neither MM-1, MM-2 nor `Stopped` depend on the control stream. The `MM2S_DMACR.RS` = 0 of a halt therefore stops
+the channel while control packets may still wait for the control stream peer; they are sent when the peer takes them.
+
+ECC: the flags of the output word of the control buffer qualified with its output handshake, one event per entry;
+the injection flips the bits of the next entry written, as for the other buffers (section 3, `flipPattern`). A double
+error in data mode corrupts bits 0 and 1 of APP0 of that control packet.
+
+### 9.3 Timing
+
+A control packet leaves the core six clock cycles after its command at the earliest (the buffer and the converter
+register), one word per clock cycle while the peer is ready; the first data beat of the packet needs the read of
+the buffer and comes later. The buffer holds four control packets and the width converter a fifth (MM-CS-03 asks
+for at least four), so a control stream peer that takes control packets later than their data packets stops the
+channel only when five packets wait.

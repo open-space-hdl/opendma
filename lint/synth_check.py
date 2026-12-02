@@ -59,11 +59,21 @@ def configs():
     # Scatter/Gather Mode with the stream join and split at the widest and at the narrowest stream
     cfg += [({"IncludeSg_g": "true", **both(1024, 1024, 256)}, None),
             ({"IncludeSg_g": "true", **both(32, 8, 2)}, None)]
+    # Phase c: the control and status streams with the receive length at the ends of the address and length ranges,
+    # at the widest data path, each single-channel build; the generics of phase c in DR mode (no effect); micro DMA
+    sts = {"IncludeSg_g": "true", "StsCntrlStrm_g": "true"}
+    rx = {**sts, "UseRxLength_g": "true"}
+    cfg += [(sts, None),
+            ({**rx, "AddrWidth_g": "32", "LengthWidth_g": "8"}, None),
+            ({**rx, "AddrWidth_g": "64", "LengthWidth_g": "26"}, None),
+            ({**rx, **both(1024, 1024, 256)}, None),
+            ({**rx, "IncludeMm2s_g": "false"}, None),
+            ({**sts, "IncludeS2mm_g": "false"}, None),
+            ({"StsCntrlStrm_g": "true", "UseRxLength_g": "true", "MicroDma_g": "true"}, None),
+            ({"MicroDma_g": "true"}, None),
+            ({"IncludeSg_g": "true", "MicroDma_g": "true"}, None)]
     # Inconsistent configurations
     cfg += [({"IncludeMm2s_g": "false", "IncludeS2mm_g": "false"}, "IncludeMm2s_g or IncludeS2mm_g must be true"),
-            ({"StsCntrlStrm_g": "true"}, "StsCntrlStrm_g and UseRxLength_g must be false"),
-            ({"UseRxLength_g": "true"}, "StsCntrlStrm_g and UseRxLength_g must be false"),
-            ({"MicroDma_g": "true"}, "MicroDma_g must be false"),
             ({"Mm2sMemWidth_g": "48"}, "Mm2sMemWidth_g must be a power of 2"),
             ({"S2mmStreamWidth_g": "64"}, "S2mmStreamWidth_g must not be larger than S2mmMemWidth_g"),
             ({"Mm2sBurstBeats_g": "3"}, "Mm2sBurstBeats_g must be a power of 2"),

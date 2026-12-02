@@ -186,8 +186,8 @@ registers:
       - {name: IncludeSg, bits: "0", access: RO, reset: IncludeSg_g, description: Scatter/Gather Mode included}
       - {name: IncludeMm2s, bits: "1", access: RO, reset: IncludeMm2s_g, description: MM2S channel included}
       - {name: IncludeS2mm, bits: "2", access: RO, reset: IncludeS2mm_g, description: S2MM channel included}
-      - {name: StsCntrlStrm, bits: "3", access: RO, reset: StsCntrlStrm_g, description: Control and status streams included}
-      - {name: UseRxLength, bits: "4", access: RO, reset: UseRxLength_g, description: Receive length taken from the status stream}
+      - {name: StsCntrlStrm, bits: "3", access: RO, reset: StsCntrlStrm_g, description: "Control and status streams included (Scatter/Gather Mode only)"}
+      - {name: UseRxLength, bits: "4", access: RO, reset: UseRxLength_g, description: "Receive length of the status stream checked (with the status stream only)"}
       - {name: MicroDma, bits: "5", access: RO, reset: MicroDma_g, description: Micro DMA configuration}
       - {name: LengthWidth, bits: "12:8", access: RO, reset: LengthWidth_g, description: Bits of the length registers}
       - {name: AddrWidth, bits: "22:16", access: RO, reset: AddrWidth_g, description: Address bits of the memory ports}
@@ -264,3 +264,5 @@ buffers:
   - {index: 7, description: "S2MM descriptor buffer of the Scatter/Gather engine (olo_ft_fifo_sync)"}
   - {index: 8, description: "Read data buffer of the descriptor port (olo_ft_axi_master_simple)"}
   - {index: 9, description: "Write data buffer of the descriptor port (olo_ft_axi_master_simple)"}
+  - {index: 10, description: "MM2S control buffer of the control stream (olo_ft_fifo_sync)"}
+  - {index: 11, description: "S2MM status buffer of the status stream (olo_ft_fifo_sync)"}

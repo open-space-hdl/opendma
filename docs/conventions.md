@@ -144,8 +144,8 @@ testbench. `hdl/<module>/README.md` links the four documents and explains how to
 - `develop` holds the integrated state and `main` the released state. Every module or change is developed on a branch
   `feature/<module>` or `bugfix/<topic>` from `develop` and merged into `develop` through a pull request once its
   regression is green.
-- `main` receives only release branches `release/x.y.z` cut from `develop` and hotfix branches `hotfix/x.y.z`. The
-  full regression in QuestaSim, with and without code coverage, runs on the head of the release branch. Releases are
-  tagged `vX.Y.Z` with semantic versioning, below 1.0.0 until the hardware test as part of a reference system of the
-  family.
+- `main` receives only release branches `release/x.y.z` cut from `develop` and hotfix branches `hotfix/x.y.z`. The full
+  regression in QuestaSim runs once on the head of the release branch, with code coverage when the sources changed since
+  the last QuestaSim run. Releases are tagged `vX.Y.Z` with semantic versioning, below 1.0.0 until the hardware test as
+  part of a reference system of the family.
 - Commit messages: imperative subject line, body explains what and why.

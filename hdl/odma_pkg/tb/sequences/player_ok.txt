@@ -17,6 +17,10 @@ L player test: streams
 S 01 02 03 04 05 06 07
 E 01 02 03 04 05 06 07
 A
+L player test: control and status packets (U sends on the status stream VVC, C expects on the control stream VVC)
+U 41 42 43 44 45 46
+C 41 42 43 44 45 46
+A
 L player test: wait for single packets
 S 11 12 13
 S 21 22

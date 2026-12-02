@@ -35,6 +35,7 @@ registers; the expected values come from \[PG021\], the specifications and the m
 | `sg_lw8` | `IncludeSg_g` true, the other generics of `lw8` | The shortest length width and 8-bit streams in Scatter/Gather Mode |
 | `sg_mm2s_only` | `IncludeSg_g` true, `IncludeS2mm_g` false | Engine with the MM2S channel only |
 | `sg_s2mm_only` | `IncludeSg_g` true, `IncludeMm2s_g` false | Engine with the S2MM channel only |
+| `sg_sts_all` | `IncludeSg_g`, `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` true, `LengthWidth_g` 20 | Every function of phase c; every packet of the tests (up to 16 KB) fits into the receive length; the tests of Scatter/Gather Mode run here as well, with the stream peers of the harness answering on their own (section 3.1) |
 
 The data buffers hold four bursts. Stream widths stay at or below 256 bits, the limit of the AXI4-Stream VVC; the unit
 benches of the channels simulate the wider streams and every width pair. Each test runs in the configurations its
@@ -48,9 +49,9 @@ function needs:
 | `test_configuration` | all |
 | `test_ecc_data` | `default`, `aw40`, `aw64`, `mm2s_only`, `s2mm_only` (extension window and streams of at least 16 bits, so that the length consequence keeps the number of beats) |
 | `test_excluded_channel` | `mm2s_only`, `s2mm_only` |
-| `test_sg_reference`, `test_sg_tail_moves`, `test_sg_cyclic`, `test_sg_errors`, `test_sg_delay`, `test_sg_soft_reset`, `test_sg_ecc_index`, `test_sg_multi_buffer` | the five SG configurations |
-| `test_sg_boundary_rate`, `test_sg_write_overlap` | the four SG configurations with the S2MM channel |
-| `test_keyhole` | `default`, `aw64`, `s2mm_only` and the five SG configurations |
+| `test_sg_reference`, `test_sg_tail_moves`, `test_sg_cyclic`, `test_sg_errors`, `test_sg_delay`, `test_sg_soft_reset`, `test_sg_ecc_index`, `test_sg_multi_buffer` | the five SG configurations and `sg_sts_all` (`test_sg_ecc_index` there and in the configurations with the streams as in section 3.1) |
+| `test_sg_boundary_rate`, `test_sg_write_overlap` | the four SG configurations with the S2MM channel and `sg_sts_all` |
+| `test_keyhole` | `default`, `aw64`, `s2mm_only`, the five SG configurations and `sg_sts_all` |
 
 The memory model responds SLVERR to reads from 0x4_0000 to 0x4_0FFF and to writes from 0x5_0000 to 0x5_0FFF in
 `test_errors` (the regions `ERR_READ_BASE` and `ERR_WRITE_BASE` of the model), DECERR to reads from 0x4_1000 to 0x4_1FFF
@@ -59,8 +60,8 @@ writes from 0x7_0000 to 0x7_0FFF in `test_sg_errors` (`ERR_DESC_READ_BASE` and `
 0x6_1000 and 0x7_1000 on. The descriptor chains of the model are rings at 64-byte aligned addresses 0x1C0 apart, so that
 they cross 4 KB boundaries; their buffers are unaligned, some across a 4 KB boundary, and each holds one packet (MM2S
 descriptors with `TXSOF` and `TXEOF`, S2MM packets of at most the buffer length), except in `test_sg_multi_buffer` and
-`test_sg_boundary_rate`. Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batches of
-phases a and b.
+`test_sg_boundary_rate`. Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full
+regression once, with code coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 
@@ -87,6 +88,36 @@ phases a and b.
 | `test_keyhole` (TC-CO-19) | Scenario `keyhole`: S2MM transfers with `S2MM_DMACR.Keyhole` in DR mode, and in SG mode both channels with `DMACR.Keyhole`, of 1 byte, 16 and 17 memory words and three bursts at aligned and unaligned buffer addresses: every burst of the data ports FIXED with at most 16 beats at the address with the bits below the memory width cleared (monitor of the harness); the buffer address is the FIFO window of the memory model (PKG-12), which maps the k-th beat to the k-th word of a backing range: MM2S sends the backing data in order, S2MM writes the packet packed from lane 0 into the backing range and nothing else: the window word and 16 bytes on each side of it, 16 bytes before and after the backing range and the rest of the last word of each transfer stay unwritten; `MM2S_DMACR.Keyhole` in DR mode changes nothing (interpretation I1) | CO-SG-11 |
 | `test_sg_boundary_rate` (TC-CO-20) | Two S2MM packets of 16 KB over buffers of 1 KB and of 4 KB at multiples of 64 bytes and over buffers of 4 KB 1 byte above a multiple of 64 bytes (at most the longest buffer length), with a write response latency of 0, 50 and 100 clock cycles, the stream without gaps: every packet complete; the clock cycles per buffer boundary (the difference of the 1 KB and 4 KB runs over the difference of their numbers of boundaries), the clock cycles per KB that unaligned buffers add and the average stream beats per clock cycle are logged and listed in the verification report | CO-SG-10 |
 | `test_sg_write_overlap` (TC-CO-21) | Scenario `sg_write_overlap`, the write responses of the data memory 400 clock cycles late. First a packet of one chunk that ends in its buffer in the SLVERR range, no further packet before the halt: the next descriptor received no byte and is not written, `CURDESC` at the failed one, `DMASlvErr` with `DMAIntErr`, `Err_Irq`, `Halted`, the third descriptor unchanged, both buffers unwritten. Then an S2MM packet over three buffers whose first buffer, one chunk, lies in the SLVERR range; the second buffer, two chunks, is written before the error arrives: `DMASlvErr` with `DMAIntErr`, `Err_Irq`, `Halted`, `CURDESC` at the first descriptor, its status with the error flags and `Cmplt` 0, the status of the second with its bytes, `RXSOF` and `RXEOF` 0 and `Cmplt` 1, the third descriptor unchanged and its buffer not written; the bytes of the second buffer in memory beyond the failing one, 16 unwritten bytes around it; after the end of the discarded packet, a soft reset and a new start the next packet is complete in a new chain | CO-SG-13 |
+
+### 3.1 Test cases of phase c
+
+Configurations of phase c: `sg_sts` (the SG defaults with `StsCntrlStrm_g`), `sg_sts_rx_aw64` (64 address bits, 26
+length bits, the streams with `UseRxLength_g`), `sg_sts_mm2s_only` and `sg_sts_s2mm_only` (one channel, the streams with
+`UseRxLength_g`, which has no effect without S2MM), `dr_sts` (DR mode with `StsCntrlStrm_g`, `UseRxLength_g` and
+`MicroDma_g` true: the generics have no effect but the configuration word) and `micro`, `sg_micro` (`MicroDma_g` in DR
+and SG mode, 64-bit memory, 32-bit stream, 16-beat bursts). `sg_sts_all` has every function of phase c (the SG defaults
+with `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g`, and `LengthWidth_g` 20, so that the packets of 16 KB of
+TC-CO-20 fit into the receive length). The harness gets an AXI4-Stream VVC on the control stream (a slave with random
+backpressure) and one on the status stream (a master), and monitors that the stream ports of a configuration without
+them keep their idle values. The model writes the APP words into the descriptors and the sequence player gets two
+commands: `C` expects a control packet, `U` sends a status packet. The tests of phases a and b run in the configurations
+without the generics of phase c and in `sg_sts_all`, where the harness answers the streams on its own (`PeerAuto`): the
+control stream is always ready, and one status packet follows every packet of the S2MM stream, with APP0 to APP3 0 and
+its bytes in APP4, so that the tests pass unchanged also with the check of the receive length. In the other
+configurations of phase c run the tests below, TC-CO-07 and, with the streams, TC-CO-15. The unit benches of
+`odma_mm2s`, `odma_s2mm` and `odma_sg` run every test of phases a and b also with the functions of phase c. The
+idle-value monitor of the harness checks the stream ports of every configuration without them in every test.
+
+| Test ID | Description | Requirements |
+| --- | --- | --- |
+| `test_sg_streams` (TC-CO-22) | Scenario `sg_streams`: per channel a chain of 12 descriptors with packets of one to three descriptors, APP words in every descriptor that differ per descriptor; MM2S: one control packet per packet with the APP words of its descriptor with `TXSOF`, the control stream with backpressure; S2MM: status packets sent before, during and after their data packets, the APP words of the descriptors with `RXEOF` from them, 0 in the others, the words 0x34 to 0x3C unchanged; the reset outputs of the stream peers rise with those of their channels at the soft reset of the scenario | CO-CS-01, CO-CS-02, CO-CS-03 |
+| `test_sg_rxlength` (TC-CO-23) | Scenario `sg_rxlength` (configurations with `UseRxLength_g`): packets of one and two buffers with a matching receive length complete; a packet with a receive length one byte short halts the channel with `DMAIntErr` and `Err_Irq`, the descriptor with `RXEOF` has `DMAIntErr`, `Cmplt` 0 and the APP words; a soft reset clears the flags and the next packets complete; the reset outputs as in TC-CO-22 | CO-CS-01, CO-CS-04 |
+| `test_sg_status_halt` (TC-CO-24) | Scenario `sg_status_halt`: an S2MM packet is cut off by a halt (`RS` written 0 inside it), its status packet sent after the halt; the channel started again without a soft reset: the next three packets get their own status packets in their descriptors with `RXEOF` (APP4 with the packet length, so that they complete also with `UseRxLength_g`); the reset outputs as in TC-CO-22 | CO-CS-01, CO-CS-05 |
+| `test_micro` (TC-CO-25) | Scenario `micro` (configurations `micro`, `sg_micro`): DR and SG transfers of 1 byte to one burst (128 bytes) at addresses aligned to 4 KB and at unaligned addresses inside a burst, both channels: data, status and registers as in the normal configuration | CO-MD-01 |
+| `test_configuration` (TC-CO-07), configurations of phase c | `EXT_CONFIG` bits 3 to 5 read the functions the configuration contains (in `dr_sts` 0, 0 and 1, in `sg_sts_mm2s_only` 1, 0 and 0) | CO-CF-04 |
+| `test_sg_ecc_index` (TC-CO-15), configurations of phase c | Indices 10 and 11 with the control and status packets of a transfer; without the streams they count nothing | CO-CS-06 |
+| `test_configuration` (TC-CO-07), idle values of phase c | With the idle-value monitor of the harness: the control stream ports and `Cntrl_RstOut` in `sg_sts_s2mm_only` and `dr_sts`, the status stream ports and `Sts_RstOut` in `sg_sts_mm2s_only` and `dr_sts`, and in every configuration of phases a and b | CO-CS-01 |
+| `lint/synth_check.py` (TC-CO-09), configurations of phase c | Synthesis with the streams at the boundaries (32/8 and 64/26 with `UseRxLength_g`, equal widths 1024, each channel excluded), DR mode with the phase c generics true, the micro DMA configuration; no configuration rejected for a generic of phase c | CO-CF-04, CO-CS-01 |
 
 ## 4. Requirement coverage
 
@@ -116,6 +147,13 @@ phases a and b.
 | CO-SG-11 | TC-CO-19 |
 | CO-SG-12 | TC-CO-18 |
 | CO-SG-13 | TC-CO-21 |
+| CO-CS-01 | TC-CO-07, TC-CO-09, TC-CO-22, TC-CO-23, TC-CO-24 |
+| CO-CS-02, CO-CS-03 | TC-CO-22 |
+| CO-CS-04 | TC-CO-23 |
+| CO-CS-05 | TC-CO-24 |
+| CO-CS-06 | TC-CO-15 |
+| CO-CF-04 | TC-CO-07, TC-CO-09 |
+| CO-MD-01 | TC-CO-25 |
 
 ## 5. Negative tests
 
@@ -134,4 +172,8 @@ phases a and b.
 | Writes outside the memory word of a keyhole transfer | TC-CO-19 |
 | Soft reset with descriptor accesses and with data bursts outstanding in Scatter/Gather Mode | TC-CO-17 |
 | Error injection into each buffer of the engine | TC-CO-15 |
+| Error injection into the control and the status buffer | TC-CO-15 |
+| Receive length one byte short: `DMAIntErr`, halt, recovery by soft reset | TC-CO-23 |
+| Status packet of a packet cut off by a halt, sent after the halt | TC-CO-24 |
+| Ports of a stream that the configuration does not include (idle monitor) | TC-CO-07 in `dr_sts`, `sg_sts_mm2s_only`, `sg_sts_s2mm_only` |
 | Accesses of the descriptor port in DR mode (idle monitor), writes of descriptor words other than the status | TC-CO-07 and every DR test; TC-CO-11 to TC-CO-14 |

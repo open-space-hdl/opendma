@@ -2,11 +2,11 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46854081557 on commit b83c054 (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_registers_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.2 on commit d045c72
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.3.0 on commit 36e4e22
 with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
 `docs/coverage.md`.
 
@@ -33,6 +33,7 @@ Findings:
 | A reload of the threshold counter in the clock cycle of the `DMACR` write would load the old `IRQThreshold` | The reload is a registered pulse one clock cycle after the write, with the new value (architecture section 5); TC-RG-21 |
 | PG021 leaves open what a `TAILDESC` write does while the channel stops after a halt request | It only stores the pointer, as while halted (RG-SG-03); TC-RG-18 |
 | An error report of the engine in the clock cycle of a start would have left the channel in `Started_s` with `Run` = '0' | The error moves the channel to `Stopping_s` whenever the next state is `Started_s` (architecture section 4.3) |
+| The buffer mask did not contain the control and status buffers of phase c, so indices 10 and 11 counted nothing in the core (found by TC-CO-15 of `odma_core`) | Indices 10 and 11 count with `StsCntrlStrm_g` in Scatter/Gather Mode and their channel; TC-RG-16 checks them with and without the channel, TC-RG-13 without Scatter/Gather Mode |
 | `S2MM_DMACR.Keyhole` can change while a transfer of Direct Register Mode runs | The S2MM command carries the bit as stored at the write of `S2MM_LENGTH` (RG-SG-11); the MM2S command never carries it (interpretation I1); TC-RG-24 |
 
 ## 3. Generic ranges
@@ -77,6 +78,9 @@ passes all of them:
 | `Dly_Irq` not cleared by writing 1 | TC-RG-22 |
 | No reload of the threshold counter at a timeout; the start of a packet does not stop the timer; the timer started by a packet that set `IOC_Irq`; a delay unit of 124 or 126 clock cycles | TC-RG-22 |
 | ECC index 7 counts without the S2MM channel; index 9 does not count | TC-RG-16 |
+| ECC index 10 does not count | TC-RG-16 |
+| ECC index 11 counts without the S2MM channel | TC-RG-16 |
+| ECC indices 10 and 11 count without Scatter/Gather Mode | TC-RG-13 |
 
 One fault is equivalent: `CURDESC` written while the channel runs. In every clock cycle of a running channel `CurOwn`
 is forced to '1', so the stored value is never read; only a write while halted, which replaces the stored value,

@@ -73,7 +73,12 @@ package odma_mm2s_tb_pkg is
     end record;
 
     type Results_a is array (0 to MaxResults_c - 1) of Result_r;
-    type Nat3_a is array (0 to 2) of natural;
+    type Nat4_a is array (0 to 3) of natural;
+
+    -- Control packets of the control stream (phase c): the six words, the flag word in bits 31 to 0
+    constant MaxCntrl_c : positive := 64;
+
+    type Cntrl_a is array (0 to MaxCntrl_c - 1) of std_logic_vector(191 downto 0);
 
     -- Observations of the harness; a cycle number is the count of rising clock edges before that cycle. The
     -- stream counters restart when StreamClear toggles.
@@ -95,8 +100,11 @@ package odma_mm2s_tb_pkg is
         ArFixed    : natural; -- AR handshakes of FIXED bursts
         ArFixLong  : natural; -- FIXED bursts of more than 16 beats
         ArFixAddr  : natural; -- FIXED bursts at another address than FixedAddr of the harness
-        EccSec     : Nat3_a;  -- Pulses per buffer
-        EccDed     : Nat3_a;
+        EccSec     : Nat4_a;  -- Pulses per buffer
+        EccDed     : Nat4_a;
+        CntrlBeats : natural; -- Control stream handshakes (not restarted)
+        CntrlCount : natural; -- Control packets completed (not restarted)
+        CntrlErr   : natural; -- Control beats with a wrong TKeep or TLast, control beats without Control_g
     end record;
 
 end package;

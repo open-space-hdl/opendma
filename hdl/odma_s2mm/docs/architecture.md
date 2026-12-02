@@ -18,6 +18,7 @@ feed jobs olo_base_pl_stage and the write master olo_ft_axi_master_full](img/odm
 | `olo_ft_fifo_sync` (two) | S2-1 to S2-2 | Data buffer (`StreamWidth_g` bits, `BufferBeats_g` entries), chunk buffer (descriptors, 32 entries) |
 | `olo_base_pl_stage` | S2-2 | Stage of the feed jobs between the command part and the feeder (up to two jobs) |
 | `olo_ft_axi_master_full` | S2-2 | AXI4 write master with the ECC-protected write data buffer of two chunks (read side not implemented) |
+| `odma_s2mm_status` | S2-3 | Status stream (phase c, with `Status_g`, section 9): width converter `olo_base_wconv_n2xn`, status buffer `olo_ft_fifo_sync`, pairing with the packets of the stream port |
 
 S2-1 counts the beats of each chunk for its descriptor; the chunk end follows from that count, which is the cut that
 `olo_base_chunker` makes. A second counter of the same beats in `olo_base_chunker` would add nothing, so S2-1 does not
@@ -343,3 +344,68 @@ reset); feeder: `Head_s` (next job), `Feed_s` (beats to the master), `Drop_s` (b
   write side is faster than the stream and the channel takes one beat per clock cycle. A buffer that does not start
   at a multiple of the memory word adds a burst per chunk where the chunk plan of section 4.2 keeps full chunks; the
   verification report has the measured values.
+
+## 9. Phase c: status stream (S2-3, `odma_s2mm_status`)
+
+### 9.1 Ports and generics
+
+With `Status_g` (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) the channel has the status stream S2-3
+(specification section 3.8). Without `Status_g` the block is not instantiated and its ports keep idle values.
+
+| Port | Width | Direction | Description |
+| --- | --- | --- | --- |
+| `S_Sts_Data`, `S_Sts_Keep` | 32, 4 | in | Status stream data; `TKeep` is not evaluated |
+| `S_Sts_Last`, `S_Sts_Valid`, `S_Sts_Ready` | 1 | in, in, out | Status stream handshake |
+| `Sts_Valid`, `Sts_Ready` | 1 | out, in | The status packet of the next packet, to the S2MM engine of `odma_sg` |
+| `Sts_App` | 160 | out | APP0 (bits 31 to 0) to APP4 (bits 159 to 128) of that status packet |
+| `Ecc_Sec`, `Ecc_Ded`, `EccInj_Valid` | bit 3 | out, out, in | The status buffer (index 11 of the extension window) |
+
+### 9.2 Reception
+
+| Element | Function |
+| --- | --- |
+| Width converter, `olo_base_wconv_n2xn` | `InWidth_g` 32, `OutWidth_g` 192: collects six words of the status stream into one output word, or fewer when `TLast` comes earlier (`Out_WordEna` marks the words received). `In_Valid` and `S_Sts_Ready` are qualified with `Drain` = '0' (S2-SS-01, S2-SS-04) |
+| First flag | '1' after the reset and after every output word with `Out_Last`. An output word with the flag set is the start of a status packet: words 2 to 6 (bits 191 to 32) go to the status buffer as APP0 to APP4, each word whose `Out_WordEna` bit is '0' as 0; the flag word is dropped. Output words without the flag (words 7 and later of a longer packet) are dropped (S2-SS-02, interpretation I16) |
+| Status buffer, `olo_ft_fifo_sync` | `Width_g` 160, `Depth_g` 4; `In_Valid` = converter output with the first flag, `Out_Ready` of the converter = `In_Ready` of the buffer or the first flag '0' |
+
+The port is ready while the converter can take a word. The converter holds a complete status packet in its output
+register and collects the words of the next one, so with the status buffer full the port takes up to two more
+status packets (six in all, S2-SS-01 asks for at least four) and then waits until an entry leaves the buffer.
+
+### 9.3 Pairing with the packets of the S2MM stream
+
+S2-3 pairs the status packets with the packets of the stream port by their order (architecture D18):
+
+| Register | Width | Content |
+| --- | --- | --- |
+| `InPkt` | 1 | A packet is open at the S2MM stream port: set by a beat without `TLast`, cleared by a beat with `TLast` (handshakes of `S_S2mm_*`) |
+| `Unclaimed` | 8 | Packets whose first beat the port accepted since the last start of the channel and that have not taken a status packet |
+| `Drop` | 16 | Status packets still to be dropped |
+| `RunPrev` | 1 | `Run` of the clock cycle before |
+
+- `PktStart` = a handshake at the port with `InPkt` = '0'; `Claim` = `Sts_Valid` and `Sts_Ready`.
+- When `Run` rises (`Run` = '1', `RunPrev` = '0'): `Drop` := `Drop` + `Unclaimed`, `Unclaimed` := `PktStart`.
+  Otherwise `Unclaimed` := `Unclaimed` + `PktStart` - `Claim`, not below 0 (S2-SS-03, interpretation I17); in the
+  core every status packet taken belongs to a packet that started, so the limit does not act there.
+- While `Drop` > 0 the head of the status buffer is popped without being offered, and `Drop` is decremented with
+  each pop. `Sts_Valid` = `Out_Valid` of the buffer and `Drop` = 0.
+
+Why this pairs correctly: the port accepts a new packet only while `Run` = '1' (S2-ST-01), and `Run` rises only after
+the channel and its engine have stopped (`odma_registers` RG-RS). At that moment every packet that started before
+has been written with its descriptor with `RXEOF`, whose status write took its status packet, or it was cut off or
+discarded by the halt (S2-HA-01); the packets written come before the cut and discarded ones. So the status packets
+not yet taken at the start are exactly those of the cut and discarded packets, in the order in which they arrive,
+and the first status packet offered after the drop belongs to the first packet after the start. Cut and discarded
+packets take no status packet before the start, so the engine never waits for one of them.
+
+Bounds: `Unclaimed` counts the packets in the channel between the port and the status write of their last
+descriptor: the chunk buffer holds 32 descriptors, each packet at least one, and the split, the chunk former, the
+queued and the current result and the engine stage add at most five, so `Unclaimed` stays below 40. `Drop` grows by
+at most that number per start of the channel while the status stream peer sends no status packet.
+
+### 9.4 Reset, drain, ECC
+
+`Rst` clears the converter, the buffer and the registers of section 9.3 (S2-SS-04). During `Drain` the port is not
+ready and nothing is offered; the core reset follows. ECC as for the other buffers: the flags of the output word with
+its output handshake (also a dropped entry), the injection into the next entry written; a double error in data mode
+corrupts bits 0 and 1 of APP0.

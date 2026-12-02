@@ -4,6 +4,44 @@ The notable changes of OpenDMA. The versions follow semantic versioning: 0.y.z w
 version for an incompatible change of ports, generics or the register map, a minor version for a feature and a patch
 version for a fix.
 
+## [0.3.0] - 2026-12-02
+
+Phase c: the control and status streams with the user application fields, the check of the receive length and the micro
+DMA configuration. Technology readiness level 3 for Direct Register Mode, Scatter/Gather Mode and phase c.
+
+### Added
+
+- Control and status streams (phase c, `StsCntrlStrm_g` in Scatter/Gather Mode): the descriptor engine reads APP0 to
+  APP4 of MM2S descriptors and sends them with the flag word 0xA0000000 as one control packet per packet
+  (`M_Cntrl_*`, `Cntrl_RstOut`); the status packets of the stream peer (`S_Sts_*`, `Sts_RstOut`) go into APP0 to
+  APP4 of the S2MM descriptor with `RXEOF`, 0 into the other descriptors (PG021 Tables 32, 39 and 40).
+- The check of the receive length of the status stream (`UseRxLength_g`): `DMAIntErr` and a halt when APP4 does not
+  match the bytes of the packet (PG021 Table 17, bit 4).
+- The micro DMA configuration (`MicroDma_g`), served by the full data path: every transfer of the micro mode is a
+  transfer of the normal configuration.
+- FT buffer indices 10 (control buffer) and 11 (status buffer) in the extension window.
+
+### Changed
+
+- `StsCntrlStrm_g`, `UseRxLength_g` and `MicroDma_g` are accepted in every combination with the other generics; the
+  streams exist in Scatter/Gather Mode only, and `EXT_CONFIG` reads the functions the core contains.
+- With `UseRxLength_g` every packet of the S2MM stream is shorter than 2**`LengthWidth_g` bytes, the longest receive
+  length of APP4 (user guide, section 5.7).
+
+### Fixed
+
+- `CURDESC` after a halt in which the last fetch of a channel ends after the last transfer and its status write: the
+  engine now waits until the fetched descriptor is at the output of its buffer (issue #45, the same change as release
+  0.2.2).
+
+### Verification
+
+- The full GHDL regression of 1324 tests (CI) and the full QuestaSim regression with code coverage on 36e4e22
+  (3 h 6 min) pass. Code coverage (merged over all tests): statements 1304 of 1305, branches 729 of 731, conditions 350
+  of 371, expressions 171 of 191; every remaining miss is justified in `docs/coverage.md`. The tests of phases a and b
+  also run with the functions of phase c; the mutation checks of phase c fail a test for 43 of 44 faults (one is
+  equivalent).
+
 ## [0.2.2] - 2026-12-02
 
 A fix of the Scatter/Gather engine. No port, generic or register changes. Technology readiness level 3 for Direct

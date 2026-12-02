@@ -61,7 +61,10 @@ entity odma_core_tb is
         Mm2sBufferBeats_g : positive := 64;
         S2mmBufferBeats_g : positive := 64;
         ExtRegs_g         : boolean  := true;
-        IncludeSg_g       : boolean  := false
+        IncludeSg_g       : boolean  := false;
+        StsCntrlStrm_g    : boolean  := false;
+        UseRxLength_g     : boolean  := false;
+        MicroDma_g        : boolean  := false
     );
 end entity;
 
@@ -162,13 +165,21 @@ architecture sim of odma_core_tb is
 
     constant WrLatencies_c : Latencies_t := (0, 50, 100);
 
-    signal S2mmRstOut : std_logic;
-    signal PeerBytes  : natural                       := 0;
-    signal PeerEmpty  : std_logic                     := '0';
-    signal FixedRd    : std_logic_vector(63 downto 0) := (others => '0');
-    signal FixedWr    : std_logic_vector(63 downto 0) := (others => '0');
-    signal ObsClear   : std_logic                     := '0';
-    signal Obs        : CoreObs_r;
+    signal S2mmRstOut  : std_logic;
+    -- Reset outputs of the stream peers and the rising edges of all four (CO-CS-01)
+    signal CntrlRstOut : std_logic;
+    signal StsRstOut   : std_logic;
+    signal PeerAuto    : std_logic                     := '0';
+    signal Mm2sRises   : natural                       := 0;
+    signal S2mmRises   : natural                       := 0;
+    signal CntrlRises  : natural                       := 0;
+    signal StsRises    : natural                       := 0;
+    signal PeerBytes   : natural                       := 0;
+    signal PeerEmpty   : std_logic                     := '0';
+    signal FixedRd     : std_logic_vector(63 downto 0) := (others => '0');
+    signal FixedWr     : std_logic_vector(63 downto 0) := (others => '0');
+    signal ObsClear    : std_logic                     := '0';
+    signal Obs         : CoreObs_r;
 
     -- n ones from bit 0
     function lowOnes (n : natural) return Word_t is
@@ -219,12 +230,19 @@ architecture sim of odma_core_tb is
     end function;
 
     -- EXT_CONFIG (odma_registers specification RG-EX-02, architecture section 7)
+    -- The control and status streams of phase c
+    constant Streams_c : boolean := IncludeSg_g and StsCntrlStrm_g;
+
     function extConfig return Word_t is
         variable W_v : Word_t := (others => '0');
     begin
-        W_v(0)            := '1' when IncludeSg_g else '0';
-        W_v(1)            := '1' when IncludeMm2s_g else '0';
-        W_v(2)            := '1' when IncludeS2mm_g else '0';
+        W_v(0) := '1' when IncludeSg_g else '0';
+        W_v(1) := '1' when IncludeMm2s_g else '0';
+        W_v(2) := '1' when IncludeS2mm_g else '0';
+        -- The functions of phase c the core contains (CO-CF-04)
+        W_v(3)            := '1' when Streams_c else '0';
+        W_v(4)            := '1' when Streams_c and UseRxLength_g and IncludeS2mm_g else '0';
+        W_v(5)            := '1' when MicroDma_g else '0';
         W_v(12 downto 8)  := std_logic_vector(to_unsigned(LengthWidth_g, 5));
         W_v(22 downto 16) := std_logic_vector(to_unsigned(AddrWidth_g, 7));
         return W_v;
@@ -266,21 +284,44 @@ begin
             Mm2sBufferBeats_g => Mm2sBufferBeats_g,
             S2mmBufferBeats_g => S2mmBufferBeats_g,
             ExtRegs_g         => ExtRegs_g,
-            IncludeSg_g       => IncludeSg_g
+            IncludeSg_g       => IncludeSg_g,
+            StsCntrlStrm_g    => StsCntrlStrm_g,
+            UseRxLength_g     => UseRxLength_g,
+            MicroDma_g        => MicroDma_g
         )
         port map (
-            Mm2sIrq    => Mm2sIrq,
-            S2mmIrq    => S2mmIrq,
-            EccIrq     => EccIrq,
-            Mm2sRstOut => Mm2sRstOut,
-            S2mmRstOut => S2mmRstOut,
-            PeerBytes  => PeerBytes,
-            PeerEmpty  => PeerEmpty,
-            FixedRd    => FixedRd,
-            FixedWr    => FixedWr,
-            ObsClear   => ObsClear,
-            Obs        => Obs
+            Mm2sIrq     => Mm2sIrq,
+            S2mmIrq     => S2mmIrq,
+            EccIrq      => EccIrq,
+            Mm2sRstOut  => Mm2sRstOut,
+            S2mmRstOut  => S2mmRstOut,
+            CntrlRstOut => CntrlRstOut,
+            StsRstOut   => StsRstOut,
+            PeerAuto    => PeerAuto,
+            PeerBytes   => PeerBytes,
+            PeerEmpty   => PeerEmpty,
+            FixedRd     => FixedRd,
+            FixedWr     => FixedWr,
+            ObsClear    => ObsClear,
+            Obs         => Obs
         );
+
+    -- Rising edges of the reset outputs: the stream peers are reset with the peers of their channels (CO-CS-01)
+    p_rst_rises : process (Mm2sRstOut, S2mmRstOut, CntrlRstOut, StsRstOut) is
+    begin
+        if rising_edge(Mm2sRstOut) then
+            Mm2sRises <= Mm2sRises + 1;
+        end if;
+        if rising_edge(S2mmRstOut) then
+            S2mmRises <= S2mmRises + 1;
+        end if;
+        if rising_edge(CntrlRstOut) then
+            CntrlRises <= CntrlRises + 1;
+        end if;
+        if rising_edge(StsRstOut) then
+            StsRises <= StsRises + 1;
+        end if;
+    end process;
 
     -----------------------------------------------------------------------------------------------
     -- Test control
@@ -361,6 +402,19 @@ begin
             check_value(D_v and mask, exp and mask, ERROR, msg & ": " & hex(ofs), C_TB_SCOPE_DEFAULT, HEX);
         end procedure;
 
+        -- After a scenario with a soft reset: the reset outputs of the stream peers rose with those of their channels
+        -- (CO-CS-01)
+        procedure checkStreamResets is
+        begin
+            check_value(Mm2sRises + S2mmRises > 0, ERROR, "the soft reset raised the reset outputs of the channels");
+            if IncludeMm2s_g then
+                check_value(CntrlRises, Mm2sRises, ERROR, "Cntrl_RstOut rose with Mm2s_RstOut");
+            end if;
+            if IncludeS2mm_g then
+                check_value(StsRises, S2mmRises, ERROR, "Sts_RstOut rose with S2mm_RstOut");
+            end if;
+        end procedure;
+
         -- Memory image, sequence and expected memory of a model scenario in the directory dir of the
         -- output path
         procedure scenario (
@@ -373,8 +427,14 @@ begin
             if IncludeSg_g then
                 odmaLoadImage(MemSg_c, Path_c & "desc_memory.txt");
             end if;
-            odmaSequence(Path_c & "sequence.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT, 0, 1, Mm2sIrq, S2mmIrq,
-                         ClkPeriod_c);
+            -- With the control and status streams the C and U packets go to the AXI4-Stream VVCs 2 and 3
+            if Streams_c then
+                odmaSequence(Path_c & "sequence.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT, 0, 1, Mm2sIrq, S2mmIrq,
+                             ClkPeriod_c, 2, 3);
+            else
+                odmaSequence(Path_c & "sequence.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT, 0, 1, Mm2sIrq, S2mmIrq,
+                             ClkPeriod_c);
+            end if;
             odmaCheckImage(MemWr_c, Path_c & "expected_memory.txt");
             if IncludeSg_g then
                 odmaCheckImage(MemSg_c, Path_c & "expected_desc_memory.txt");
@@ -506,6 +566,12 @@ begin
         wait for 20 * ClkPeriod_c;
 
         while test_suite loop
+
+            -- The tests of phases a and b in a configuration with the streams: the control stream always ready, one
+            -- status packet per S2MM packet (verification plan, section 3.1); the tests of phase c set it to '0'
+            if Streams_c then
+                PeerAuto <= '1';
+            end if;
 
             if run("test_dr_reference") then
                 log(ID_LOG_HDR, "TC-CO-01 reference DR scenario of the model");
@@ -995,11 +1061,41 @@ begin
                 Mem_v.setLatency(MemWr_c, 0);
                 Mem_v.clearErrors(MemWr_c);
 
+            elsif run("test_sg_streams") then
+                log(ID_LOG_HDR, "TC-CO-22 control and status streams with the user application fields");
+                PeerAuto <= '0';
+                -- The control stream peer throttles: TReady low before random words
+                shared_axistream_vvc_config(2).bfm_config.ready_low_at_word_num          := C_MULTIPLE_RANDOM;
+                shared_axistream_vvc_config(2).bfm_config.ready_low_multiple_random_prob := 0.4;
+                shared_axistream_vvc_config(2).bfm_config.ready_low_duration             := C_RANDOM;
+                shared_axistream_vvc_config(2).bfm_config.ready_low_max_random_duration  := 5;
+                scenario("", "control and status packets");
+                checkStreamResets;
+
+            elsif run("test_sg_rxlength") then
+                log(ID_LOG_HDR, "TC-CO-23 the receive length of the status stream");
+                PeerAuto <= '0';
+                scenario("", "receive length");
+                checkStreamResets;
+
+            elsif run("test_sg_status_halt") then
+                log(ID_LOG_HDR, "TC-CO-24 status packets after a halt that cuts a packet");
+                PeerAuto <= '0';
+                scenario("", "status packets after a halt");
+                checkStreamResets;
+
+            elsif run("test_micro") then
+                log(ID_LOG_HDR, "TC-CO-25 transfers of the micro DMA configuration");
+                scenario("", "micro DMA transfers");
+
             elsif run("test_sg_ecc_index") then
                 log(ID_LOG_HDR, "TC-CO-15 FT buffers 6 to 9 of the Scatter/Gather engine");
+                PeerAuto <= '0';
 
-                -- One index at a time: the event is counted at the index of the injection only
-                for k in 6 to 9 loop
+                -- One index at a time: the event is counted at the index of the injection only; with the control and
+                -- status streams also the control buffer (10) and the status buffer (11) (CO-CS-06)
+                for k in 6 to 11 loop
+                    next when k >= 10 and not Streams_c;
                     softReset;
                     wr(EccCtrl_c, x"00000001");
                     wr(EccStatus_c, x"00000003");
@@ -1008,7 +1104,8 @@ begin
 
                     for n in 0 to 15 loop
                         rd(EccCount_c + 4 * n, Data_v);
-                        Counts_v := n = k and ((n = 6 and IncludeMm2s_g) or (n = 7 and IncludeS2mm_g) or n >= 8);
+                        Counts_v := n = k and ((n = 6 and IncludeMm2s_g) or (n = 7 and IncludeS2mm_g) or
+                                               n = 8 or n = 9 or (n = 10 and IncludeMm2s_g) or (n = 11 and IncludeS2mm_g));
                         if Counts_v then
                             check_value(Data_v, x"00000001", ERROR, "one SEC event of buffer " & to_string(n),
                                         C_TB_SCOPE_DEFAULT, HEX);

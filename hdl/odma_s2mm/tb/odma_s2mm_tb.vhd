@@ -44,7 +44,8 @@ entity odma_s2mm_tb is
         StreamWidth_g : positive := 32;
         BurstBeats_g  : positive := 16;
         BufferBeats_g : positive := 64;
-        Split_g       : boolean  := false
+        Split_g       : boolean  := false;
+        Status_g      : boolean  := false
     );
 end entity;
 
@@ -192,6 +193,31 @@ architecture sim of odma_s2mm_tb is
         return x"0000_7700_0000_0000" + to_unsigned(k * 65536, 64);
     end function;
 
+    -- Word k of status packet p, the first word the flag of the stream peer (phase c)
+    function stsWord (
+        p : natural;
+        k : natural) return std_logic_vector is
+    begin
+        return std_logic_vector(to_unsigned(p mod 4096, 12)) & std_logic_vector(to_unsigned(k, 4)) &
+               std_logic_vector(to_unsigned((p * 7 + k * 13) mod 65536, 16)) xor x"5A3C0000";
+    end function;
+
+    -- APP0 to APP4 offered for status packet p of n words: words 2 to 6, 0 for the words it does not carry (S2-SS-02)
+    function stsApp (
+        p : natural;
+        n : positive) return std_logic_vector is
+        variable A_v : std_logic_vector(159 downto 0) := (others => '0');
+    begin
+
+        for i in 0 to 4 loop
+            if i + 1 < n then
+                A_v(32 * i + 31 downto 32 * i) := stsWord(p, i + 1);
+            end if;
+        end loop;
+
+        return A_v;
+    end function;
+
     -- Highest byte address of the address space
     function topAddr return Addr_t is
         variable A_v : Addr_t := (others => '0');
@@ -215,7 +241,14 @@ architecture sim of odma_s2mm_tb is
     signal Stopped      : std_logic;
     signal Gen          : GenCfg_r                      := GenAlways_c;
     signal StreamClear  : std_logic                     := '0';
-    signal EccInjValid  : std_logic_vector(2 downto 0)  := "000";
+    signal EccInjValid  : std_logic_vector(3 downto 0)  := "0000";
+    signal StsData      : std_logic_vector(31 downto 0) := (others => '0');
+    signal StsKeep      : std_logic_vector(3 downto 0)  := (others => '1');
+    signal StsLast      : std_logic                     := '0';
+    signal StsValid     : std_logic                     := '0';
+    signal StsReady     : std_logic;
+    signal StsRx        : StsRxCfg_r                    := StsRxAlways_c;
+    signal StsLog       : Sts_a;
     signal EccInjDouble : std_logic                     := '0';
     signal EccInjData   : std_logic                     := '0';
     signal Obs          : Obs_r;
@@ -232,7 +265,8 @@ begin
             StreamWidth_g => StreamWidth_g,
             BurstBeats_g  => BurstBeats_g,
             BufferBeats_g => BufferBeats_g,
-            Split_g       => Split_g
+            Split_g       => Split_g,
+            Status_g      => Status_g
         )
         port map (
             Clk          => Clk,
@@ -252,6 +286,13 @@ begin
             EccInjValid  => EccInjValid,
             EccInjDouble => EccInjDouble,
             EccInjData   => EccInjData,
+            StsData      => StsData,
+            StsKeep      => StsKeep,
+            StsLast      => StsLast,
+            StsValid     => StsValid,
+            StsReady     => StsReady,
+            StsRx        => StsRx,
+            StsLog       => StsLog,
             Obs          => Obs
         );
 
@@ -289,8 +330,10 @@ begin
         variable Cnt_v    : natural;
         variable Cnt2_v   : natural;
         variable Pkts_v   : natural;
-        variable Sec_v    : Nat3_a;
-        variable Ded_v    : Nat3_a;
+        variable Sec_v    : Nat4_a;
+        variable Ded_v    : Nat4_a;
+        variable C0_v     : natural;
+        variable ExpSts_v : Sts_a;
         variable Seed1_v  : positive := 5;
         variable Seed2_v  : positive := 93;
         variable Rand_v   : real;
@@ -492,6 +535,88 @@ begin
             StreamClear <= not StreamClear;
             wait until rising_edge(Clk);
             wait until rising_edge(Clk);
+        end procedure;
+
+        -- Status packet p of n words on the status stream, TKeep random; gaps of up to three clock cycles (phase c)
+        procedure sendSts (
+            p    : natural;
+            n    : positive;
+            gaps : boolean := false) is
+            variable G_v : natural;
+        begin
+
+            for k in 0 to n - 1 loop
+                rnd(0, 15, G_v);
+                StsKeep  <= std_logic_vector(to_unsigned(G_v, 4));
+                StsData  <= stsWord(p, k);
+                StsLast  <= '1' when k = n - 1 else '0';
+                StsValid <= '1';
+                odmaWaitHighAtEdge(Clk, StsReady, 2 ms, "status word " & to_string(k) & " of " & to_string(p));
+                StsValid <= '0';
+                StsLast  <= '0';
+                if gaps then
+                    rnd(0, 3, G_v);
+                    cycles(G_v);
+                end if;
+            end loop;
+
+        end procedure;
+
+        -- n status packets taken from the status output after the first one c0, as ExpSts_v from index 0
+        procedure checkSts (
+            c0  : natural;
+            n   : natural;
+            msg : string) is
+        begin
+            if Obs.StsCount < c0 + n then
+                wait until Obs.StsCount >= c0 + n for 2 ms;
+            end if;
+            check_value(Obs.StsCount - c0, n, ERROR, msg & ": status packets offered");
+
+            for j in 0 to minimum(n, Obs.StsCount - c0) - 1 loop
+                check_value(StsLog((c0 + j) mod MaxSts_c), ExpSts_v(j), ERROR,
+                            msg & ": APP0 to APP4 of status packet " & to_string(j));
+            end loop;
+
+        end procedure;
+
+        -- A packet of four chunks into a buffer that holds it, cut by the fall of Run after one and a half chunks;
+        -- the rest is discarded and the channel stopped (S2-HA-01); Run stays '0'
+        procedure cutPacket (
+            k   : natural;
+            msg : string) is
+            constant Res_c  : natural  := Obs.ResCount;
+            constant Pkts_c : natural  := Obs.Packets;
+            constant Len_c  : positive := minimum(4 * ChunkBytes_c, MaxLen_c);
+        begin
+            Gen.Percent <= 50;
+            prefill(region(k), Len_c);
+            send(source(k), Len_c);
+            sendCmd(region(k), Len_c);
+            odmaWaitAtLeast(Obs.Beats, minimum(ChunkBytes_c + ChunkBytes_c / 2, Len_c / 2) / StreamBytes_c, 1 ms,
+                            msg & ": stream beats before the halt");
+            ChRun       <= '0';
+            waitRes(Res_c + 1);
+            check_value(Obs.Results(Res_c mod MaxResults_c).Eof, '0', ERROR, msg & ": cut by the halt");
+            waitPackets(Pkts_c + 1);
+            if Stopped /= '1' then
+                odmaWaitHigh(Stopped, 1 ms, msg & ": Stopped");
+            end if;
+            Gen.Percent <= 100;
+        end procedure;
+
+        -- A packet of two chunks written with the end of packet into a buffer that holds it
+        procedure fullPacket (
+            k   : natural;
+            msg : string) is
+            constant Res_c : natural  := Obs.ResCount;
+            constant Len_c : positive := minimum(2 * ChunkBytes_c, MaxLen_c);
+        begin
+            prefill(region(k), Len_c);
+            send(source(k), Len_c);
+            sendCmd(region(k), Len_c);
+            waitRes(Res_c + 1);
+            checkRes(Res_c, Len_c, '1', ErrNone_c, msg);
         end procedure;
 
     -- Comment for the style checker: subprograms above, statements below
@@ -1044,21 +1169,34 @@ begin
                 -- only a channel that uses the corrected output of the buffer passes
                 Len_v := minimum(3 * StreamBytes_c + 1, MaxLen_c);
 
-                for b in 0 to 2 loop
+                for b in 0 to 3 loop
 
-                    for d in 0 to 2 loop
+                    -- The status buffer (b = 3) with Status_g only, with a double error in data mode (d = 3) as well
+                    for d in 0 to 3 loop
+                        next when (b = 3 and not Status_g) or (d = 3 and b /= 3);
+                        C0_v           := Obs.StsCount;
                         Sec_v          := Obs.EccSec;
                         Ded_v          := Obs.EccDed;
                         Res_v          := Obs.ResCount;
                         Dst_v          := region(1 + 3 * b + d);
                         Src_v          := source(1 + 3 * b + d);
                         wait until rising_edge(Clk);
-                        EccInjDouble   <= '1' when d = 1 else '0';
-                        EccInjData     <= '1' when d = 2 else '0';
+                        EccInjDouble   <= '1' when d = 1 or d = 3 else '0';
+                        EccInjData     <= '1' when d >= 2 else '0';
                         EccInjValid    <= (others => '0');
                         EccInjValid(b) <= '1';
                         wait until rising_edge(Clk);
                         EccInjValid    <= (others => '0');
+                        -- The status buffer: the next status packet; a double error in data mode flips bits 0 and 1 of
+                        -- APP0 (S2-SS-05)
+                        if b = 3 then
+                            ExpSts_v(0) := stsApp(40 + d, 6);
+                            if d = 3 then
+                                ExpSts_v(0)(1 downto 0) := not ExpSts_v(0)(1 downto 0);
+                            end if;
+                            sendSts(40 + d, 6);
+                            checkSts(C0_v, 1, "status buffer, case " & to_string(d));
+                        end if;
                         -- The injection applies to the next word written into the buffer. Without the split the packet
                         -- waits in the buffers for the command, its first words at their outputs; with the split it
                         -- waits at the stream port (S2-SG-03), and its first words pass the buffers after the command
@@ -1071,9 +1209,9 @@ begin
                         checkMem(Dst_v, Len_v, Len_v, Src_v, "buffer " & to_string(b));
                         cycles(4);
 
-                        for i in 0 to 2 loop
-                            Cnt_v  := 1 when i = b and d /= 1 else 0;
-                            Cnt2_v := 1 when i = b and d = 1 else 0;
+                        for i in 0 to 3 loop
+                            Cnt_v  := 1 when i = b and (d = 0 or d = 2) else 0;
+                            Cnt2_v := 1 when i = b and (d = 1 or d = 3) else 0;
                             check_value(Obs.EccSec(i) - Sec_v(i), Cnt_v, ERROR, "Ecc_Sec of buffer " & to_string(i));
                             check_value(Obs.EccDed(i) - Ded_v(i), Cnt2_v, ERROR, "Ecc_Ded of buffer " & to_string(i));
                         end loop;
@@ -1081,6 +1219,236 @@ begin
                     end loop;
 
                 end loop;
+
+                -- The status buffer: a single and a double error in an entry that waits at the output while the
+                -- receiver takes nothing give no event while it waits and one event when it is taken
+                if Status_g then
+
+                    for d in 0 to 1 loop
+                        C0_v           := Obs.StsCount;
+                        Sec_v          := Obs.EccSec;
+                        Ded_v          := Obs.EccDed;
+                        StsRx.Hold     <= '1';
+                        wait until rising_edge(Clk);
+                        EccInjDouble   <= '1' when d = 1 else '0';
+                        EccInjData     <= '0';
+                        EccInjValid    <= (others => '0');
+                        EccInjValid(3) <= '1';
+                        wait until rising_edge(Clk);
+                        EccInjValid    <= (others => '0');
+                        ExpSts_v(0)    := stsApp(60 + d, 6);
+                        sendSts(60 + d, 6);
+                        cycles(100);
+                        check_value(Obs.EccSec(3) - Sec_v(3), 0, ERROR, "no Ecc_Sec while the entry waits, case " &
+                                    to_string(d));
+                        check_value(Obs.EccDed(3) - Ded_v(3), 0, ERROR, "no Ecc_Ded while the entry waits, case " &
+                                    to_string(d));
+                        StsRx.Hold     <= '0';
+                        checkSts(C0_v, 1, "waiting entry, case " & to_string(d));
+                        cycles(4);
+                        Cnt_v          := 1 when d = 0 else 0;
+                        check_value(Obs.EccSec(3) - Sec_v(3), Cnt_v, ERROR, "Ecc_Sec of the taken entry, case " &
+                                    to_string(d));
+                        check_value(Obs.EccDed(3) - Ded_v(3), 1 - Cnt_v, ERROR, "Ecc_Ded of the taken entry, case " &
+                                    to_string(d));
+                    end loop;
+
+                end if;
+
+            elsif run("test_status_stream") then
+                log(ID_LOG_HDR, "TC-S2-29 status packets of every length on the status output");
+                if not Status_g then
+                    -- Without the status stream the port is not ready and nothing is offered (S2-SS-06; the harness
+                    -- alerts on TReady or a valid status output)
+                    StsData  <= stsWord(0, 0);
+                    StsValid <= '1';
+
+                    for i in 1 to 100 loop
+                        wait until rising_edge(Clk);
+                        check_value(StsReady, '0', ERROR, "status stream not ready without Status_g");
+                    end loop;
+
+                    StsValid <= '0';
+                    check_value(Obs.StsCount, 0, ERROR, "no status packet offered without Status_g");
+                else
+                    StsRx.Percent <= 40;
+                    C0_v          := Obs.StsCount;
+
+                    -- 10 packets of six words, 10 of one to five, 10 of seven to nine, with gaps
+                    for p in 0 to 29 loop
+                        N_v         := 6 when p < 10 else
+                                       1 + p mod 5 when p < 20 else
+                                       7 + p mod 3;
+                        ExpSts_v(p) := stsApp(p, N_v);
+                        sendSts(p, N_v, true);
+                    end loop;
+
+                    -- A status packet while the channel is halted is taken
+                    ChRun         <= '0';
+                    cycles(5);
+                    ExpSts_v(30)  := stsApp(30, 6);
+                    sendSts(30, 6);
+                    ChRun         <= '1';
+                    checkSts(C0_v, 31, "status packets");
+                    StsRx.Percent <= 100;
+                end if;
+
+            elsif run("test_status_full") then
+                log(ID_LOG_HDR, "TC-S2-30 a full status buffer stops the status stream");
+                StsRx.Hold <= '1';
+                C0_v       := Obs.StsCount;
+
+                -- Four status packets in the buffer, two in the width converter (its output register and the words it
+                -- collects)
+                for p in 0 to 5 loop
+                    ExpSts_v(p) := stsApp(100 + p, 6);
+                    sendSts(100 + p, 6);
+                end loop;
+
+                StsData  <= stsWord(106, 0);
+                StsValid <= '1';
+
+                for i in 1 to 200 loop
+                    wait until rising_edge(Clk);
+                    check_value(StsReady, '0', ERROR, "status stream not ready with the buffer full");
+                end loop;
+
+                StsValid    <= '0';
+                check_value(Obs.StsCount, C0_v, ERROR, "nothing taken while the receiver holds");
+                StsRx.Hold  <= '0';
+                ExpSts_v(6) := stsApp(106, 6);
+                sendSts(106, 6);
+                checkSts(C0_v, 7, "status packets after the full buffer");
+
+                -- A packet of eight words whose first six words take the last entry of the buffer: its last two words
+                -- are dropped while the buffer is full (S2-SS-02), so two more packets still fit into the width
+                -- converter, and the next one waits
+                StsRx.Hold <= '1';
+                C0_v       := Obs.StsCount;
+
+                for p in 0 to 5 loop
+                    N_v         := 8 when p = 3 else 6;
+                    ExpSts_v(p) := stsApp(110 + p, N_v);
+                    sendSts(110 + p, N_v);
+                end loop;
+
+                StsData  <= stsWord(116, 0);
+                StsValid <= '1';
+
+                for i in 1 to 200 loop
+                    wait until rising_edge(Clk);
+                    check_value(StsReady, '0', ERROR, "status stream not ready with buffer and converter full");
+                end loop;
+
+                StsValid    <= '0';
+                StsRx.Hold  <= '0';
+                ExpSts_v(6) := stsApp(116, 6);
+                sendSts(116, 6);
+                checkSts(C0_v, 7, "status packets with a long packet at the full buffer");
+
+            elsif run("test_status_pairing") then
+                log(ID_LOG_HDR, "TC-S2-31 status packets of packets cut by a halt are dropped at the start");
+                -- The receiver takes one status packet per result with the end of packet, as the engine does
+                StsRx <= (Percent => 100, Hold => '0', PerEof => true);
+                Mem_v.setWindow(0, region(1) - Guard_c, region(20));
+                C0_v  := Obs.StsCount;
+                -- A: written with the end of packet, its status packet before its data
+                sendSts(1, 6);
+                fullPacket(1, "packet A");
+                ExpSts_v(0) := stsApp(1, 6);
+                checkSts(C0_v, 1, "A");
+                -- B: cut by the halt, its status packet before the start; C sent while halted, written after the
+                -- start: the first status packet offered after the start is that of C
+                cutPacket(2, "packet B");
+                sendSts(2, 6);
+                send(source(3), minimum(2 * ChunkBytes_c, MaxLen_c));
+                cycles(100);
+                check_value(Obs.StsCount, C0_v + 1, ERROR, "the status packet of B is not offered while halted");
+                ChRun       <= '1';
+                sendSts(3, 6);
+                Res_v       := Obs.ResCount;
+                prefill(region(3), minimum(2 * ChunkBytes_c, MaxLen_c));
+                sendCmd(region(3), minimum(2 * ChunkBytes_c, MaxLen_c));
+                waitRes(Res_v + 1);
+                checkRes(Res_v, minimum(2 * ChunkBytes_c, MaxLen_c), '1', ErrNone_c, "packet C");
+                ExpSts_v(1) := stsApp(3, 6);
+                checkSts(C0_v, 2, "C after B");
+                -- B2 cut, its status packet after the start but before that of D
+                cutPacket(4, "packet B2");
+                ChRun       <= '1';
+                cycles(10);
+                sendSts(4, 6);
+                sendSts(5, 6);
+                fullPacket(5, "packet D");
+                ExpSts_v(2) := stsApp(5, 6);
+                checkSts(C0_v, 3, "D after B2");
+                -- Two halts with a cut packet each and no packet written between them; both status packets late
+                cutPacket(6, "packet B3");
+                ChRun       <= '1';
+                cutPacket(7, "packet B4");
+                ChRun       <= '1';
+                sendSts(6, 6);
+                sendSts(7, 6);
+                sendSts(8, 6);
+                fullPacket(8, "packet E");
+                ExpSts_v(3) := stsApp(8, 6);
+                checkSts(C0_v, 4, "E after B3 and B4");
+                -- A halt between packets drops nothing
+                ChRun <= '0';
+                cycles(2);
+                if Stopped /= '1' then
+                    odmaWaitHigh(Stopped, 1 ms, "Stopped between packets");
+                end if;
+                cycles(10);
+                ChRun       <= '1';
+                sendSts(9, 6);
+                fullPacket(9, "packet F");
+                ExpSts_v(4) := stsApp(9, 6);
+                checkSts(C0_v, 5, "F after a halt between packets");
+                StsRx       <= StsRxAlways_c;
+
+            elsif run("test_status_reset") then
+                log(ID_LOG_HDR, "TC-S2-32 drain and reset of the status stream");
+                StsRx <= (Percent => 100, Hold => '1', PerEof => false);
+                C0_v  := Obs.StsCount;
+                -- A packet started at the port (it takes no status packet), two status packets in the buffer, a
+                -- third being received
+                fullPacket(1, "packet before the drain");
+                sendSts(20, 6);
+                sendSts(21, 6);
+
+                for k in 0 to 2 loop
+                    StsData  <= stsWord(22, k);
+                    StsValid <= '1';
+                    odmaWaitHighAtEdge(Clk, StsReady, 1 ms, "word of the status packet being received");
+                    StsValid <= '0';
+                end loop;
+
+                ChDrain    <= '1';
+                StsRx.Hold <= '0';
+                StsData    <= stsWord(22, 3);
+                StsValid   <= '1';
+
+                for i in 1 to 100 loop
+                    wait until rising_edge(Clk);
+                    check_value(StsReady, '0', ERROR, "status stream not ready during the drain");
+                end loop;
+
+                StsValid <= '0';
+                check_value(Obs.StsCount, C0_v, ERROR, "nothing offered during the drain");
+                ChRun    <= '0';
+                RstIn    <= '1';
+                cycles(2);
+                RstIn    <= '0';
+                ChDrain  <= '0';
+                cycles(20);
+                check_value(Obs.StsCount, C0_v, ERROR, "the status buffer is empty after the reset");
+                -- A start after the reset drops nothing: the next status packet is offered
+                ChRun       <= '1';
+                cycles(2);
+                ExpSts_v(0) := stsApp(23, 6);
+                sendSts(23, 6);
+                checkSts(C0_v, 1, "status packet after the reset");
 
             elsif run("test_longest_back_to_back") then
                 log(ID_LOG_HDR, "TC-S2-16 transfers of the longest length back to back");

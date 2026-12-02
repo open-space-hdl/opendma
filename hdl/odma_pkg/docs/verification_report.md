@@ -2,11 +2,11 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46854081557 on commit b83c054 (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_pkg_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.2 on commit d045c72
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.3.0 on commit 36e4e22
 with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
 `docs/coverage.md`.
 
@@ -45,9 +45,10 @@ errors and no warnings.
   leave memory unchanged; an EXOKAY response counts as a failure. A FIFO window maps the k-th read beat and the k-th
   write beat at its word to the k-th word of the backing range, over bursts and transfers. Each of its eight protocol
   checks raises exactly the expected alerts.
-- The sequence player executes every command, waits with `T` for single packets while later ones are queued, and
-  reports a failed compare, an expired poll, an expired interrupt
-  wait and a mismatching stream packet with the line that caused them.
+- The sequence player executes every command, waits with `T` for single packets while later ones are queued, sends
+  and expects the status and control packets of phase c (`U`, `C`) on the VVCs a bench names, and reports a failed
+  compare, an expired poll, an expired interrupt wait, a mismatching stream packet and a `C` or `U` without its VVC
+  with the line that caused them.
 - The timed waits of `odma_tb_pkg` end at the expected time when their condition becomes true before the timeout,
   also one delta cycle after the start and one clock period before the timeout, and raise exactly one error when
   it becomes true only at the timeout, held already and did not change, or never becomes true, and for the edge

@@ -6,7 +6,8 @@
 configuration, the tests of Scatter/Gather Mode in the configurations with the stream join (prefix j_); together
 they simulate every memory and stream width, and every stream width with the join. The data buffer holds four
 bursts, the default of the core; the read bursts in flight are the default of the core, except in w32_s32_r2 (the
-minimum) and w256_s128_r8 (the maximum)."""
+minimum) and w256_s128_r8 (the maximum). The configurations with the control stream (prefix c_, phase c) have the
+join as well and run every test; the tests of the control stream that need it run only there."""
 
 # Name: (MemWidth_g, StreamWidth_g, BurstBeats_g, AddrWidth_g, LengthWidth_g[, ReadBursts_g])
 CONFIGS = {
@@ -30,13 +31,19 @@ JOIN = ("w64_s8", "w256_s16", "w32_s32", "w128_s64", "w256_s128", "w512_s256", "
 # Tests of Scatter/Gather Mode: only with the stream join
 SG_TESTS = ("test_join", "test_join_results", "test_join_halt", "test_join_halt_sweep")
 
+# Configurations with the control stream (phase c) and the tests that run only there
+CONTROL = ("w32_s32", "w512_s256")
+CONTROL_TESTS = ("test_control_full", "test_control_errors")
+
 
 def configure(lib):
     tb = lib.test_bench("odma_mm2s_tb")
     # Every test runs in the configurations below; the names of the lists must be tests and configurations
     names = {test.name for test in tb.get_tests()}
-    assert set(SG_TESTS) <= names, f"odma_mm2s_tb: unknown tests {sorted(set(SG_TESTS) - names)}"
-    assert set(JOIN) <= set(CONFIGS), f"odma_mm2s_tb: unknown configurations {sorted(set(JOIN) - set(CONFIGS))}"
+    tests = set(SG_TESTS) | set(CONTROL_TESTS)
+    assert tests <= names, f"odma_mm2s_tb: unknown tests {sorted(tests - names)}"
+    configs = set(JOIN) | set(CONTROL)
+    assert configs <= set(CONFIGS), f"odma_mm2s_tb: unknown configurations {sorted(configs - set(CONFIGS))}"
     for test in tb.get_tests():
         for name, (mem, stream, burst, addr, length, *reads) in CONFIGS.items():
             generics = {
@@ -48,7 +55,10 @@ def configure(lib):
                 "BufferBeats_g": 4 * burst * mem // stream,
                 "ReadBursts_g": reads[0] if reads else 6,
             }
-            for join in (False, True):
-                if (join and name not in JOIN) or (test.name in SG_TESTS and not join):
+            for join, control in ((False, False), (True, False), (True, True)):
+                if (join and not control and name not in JOIN) or (control and name not in CONTROL):
                     continue
-                test.add_config(name=("j_" if join else "") + name, generics={**generics, "Join_g": join})
+                if (test.name in SG_TESTS and not join) or (test.name in CONTROL_TESTS and not control):
+                    continue
+                prefix = "c_" if control else "j_" if join else ""
+                test.add_config(name=prefix + name, generics={**generics, "Join_g": join, "Control_g": control})

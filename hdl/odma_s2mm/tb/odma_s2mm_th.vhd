@@ -19,6 +19,9 @@ library ieee;
     use ieee.numeric_std.all;
     use ieee.math_real.all;
 
+library uvvm_util;
+    context uvvm_util.uvvm_util_context;
+
 library olo;
 
 library work;
@@ -38,7 +41,8 @@ entity odma_s2mm_th is
         StreamWidth_g : positive;
         BurstBeats_g  : positive;
         BufferBeats_g : positive;
-        Split_g       : boolean
+        Split_g       : boolean;
+        Status_g      : boolean := false
     );
     port (
         Clk          : out   std_logic;
@@ -55,9 +59,18 @@ entity odma_s2mm_th is
         Gen          : in    GenCfg_r;
         StreamClear  : in    std_logic;                      -- A change restarts the stream counters
         FixedAddr    : in    std_logic_vector(63 downto 0);  -- Expected address of FIXED bursts
-        EccInjValid  : in    std_logic_vector(2 downto 0);
+        EccInjValid  : in    std_logic_vector(3 downto 0);
         EccInjDouble : in    std_logic;
         EccInjData   : in    std_logic;
+        -- Status stream driven by the testbench and the receiver of the status output (phase c)
+        StsData      : in    std_logic_vector(31 downto 0) := (others => '0');
+        StsKeep      : in    std_logic_vector(3 downto 0)  := (others => '1');
+        StsLast      : in    std_logic                     := '0';
+        StsValid     : in    std_logic                     := '0';
+        StsReady     : out   std_logic;
+        StsRx        : in    StsRxCfg_r                    := StsRxAlways_c;
+        -- Status packet n taken from the status output at index n mod MaxSts_c (updated per packet only)
+        StsLog       : out   Sts_a;
         Obs          : out   Obs_r
     );
 end entity;
@@ -72,10 +85,17 @@ architecture sim of odma_s2mm_th is
     -- Bytes of the longest burst of the channel, at most 4 KB (specification S2-ST-03)
     constant BurstBytes_c : positive := minimum(BurstBeats_g, 4096 / (MemWidth_g / 8)) * MemWidth_g / 8;
 
-    signal Clk_i   : std_logic := '0';
-    signal Rst     : std_logic := '1';
-    signal DutRst  : std_logic;
-    signal Res_Sof : std_logic;
+    signal Clk_i : std_logic := '0';
+
+    -- Status stream and status output (phase c)
+    signal StsReady_i : std_logic;
+    signal Sts_Valid  : std_logic;
+    signal Sts_Ready  : std_logic := '0';
+    signal Sts_App    : std_logic_vector(159 downto 0);
+    signal StsLog_i   : Sts_a     := (others => (others => '0'));
+    signal Rst        : std_logic := '1';
+    signal DutRst     : std_logic;
+    signal Res_Sof    : std_logic;
 
     -- DUT
     signal DutAddr   : std_logic_vector(AddrWidth_g - 1 downto 0);
@@ -106,8 +126,8 @@ architecture sim of odma_s2mm_th is
     signal BResp     : std_logic_vector(1 downto 0);
     signal BValid    : std_logic;
     signal BReady    : std_logic;
-    signal EccSec    : std_logic_vector(2 downto 0);
-    signal EccDed    : std_logic_vector(2 downto 0);
+    signal EccSec    : std_logic_vector(3 downto 0);
+    signal EccDed    : std_logic_vector(3 downto 0);
 
     -- Unused read side of the memory model
     signal ArAddr  : std_logic_vector(AddrWidth_g - 1 downto 0) := (others => '0');
@@ -139,8 +159,11 @@ architecture sim of odma_s2mm_th is
                              AwCross   => 0,
                              WGaps     => 0,
                              EccSec    => (others => 0),
-                              EccDed    => (others => 0)
-                          );
+                              EccDed    => (others => 0),
+                              StsCount  => 0,
+                             EofCount  => 0,
+                             StsErr    => 0
+                         );
 
 begin
 
@@ -148,6 +171,38 @@ begin
     Rst   <= '1', '0' after 10 * ClkPeriod_c;
     Clk   <= Clk_i;
     Obs   <= Obs_i;
+
+    StsReady <= StsReady_i;
+    StsLog   <= StsLog_i;
+
+    -- Receiver of the status output (phase c)
+    p_sts_ready : process (Clk_i) is
+        variable Seed1_v : positive := 29;
+        variable Seed2_v : positive := 611;
+        variable Rand_v  : real;
+        variable Taken_v : natural;
+        variable Eofs_v  : natural;
+    begin
+        if rising_edge(Clk_i) then
+            uniform(Seed1_v, Seed2_v, Rand_v);
+            -- Status packets taken and results with the end of packet, with the handshakes of this edge
+            Taken_v := Obs_i.StsCount;
+            if Sts_Valid = '1' and Sts_Ready = '1' then
+                Taken_v := Taken_v + 1;
+            end if;
+            Eofs_v := Obs_i.EofCount;
+            if Res_Valid = '1' and Res_Ready = '1' and Res_Eof = '1' then
+                Eofs_v := Eofs_v + 1;
+            end if;
+            if StsRx.Hold = '1' or (StsRx.PerEof and Taken_v >= Eofs_v) then
+                Sts_Ready <= '0';
+            elsif Rand_v * 100.0 < real(StsRx.Percent) then
+                Sts_Ready <= '1';
+            else
+                Sts_Ready <= '0';
+            end if;
+        end if;
+    end process;
 
     DutAddr   <= Cmd_Addr(AddrWidth_g - 1 downto 0);
     DutLength <= std_logic_vector(to_unsigned(Cmd_Length, LengthWidth_g));
@@ -165,7 +220,8 @@ begin
             StreamWidth_g => StreamWidth_g,
             BurstBeats_g  => BurstBeats_g,
             BufferBeats_g => BufferBeats_g,
-            Split_g       => Split_g
+            Split_g       => Split_g,
+            Status_g      => Status_g
         )
         port map (
             Clk           => Clk_i,
@@ -189,6 +245,14 @@ begin
             S_S2mm_Last   => S_Last,
             S_S2mm_Valid  => S_Valid,
             S_S2mm_Ready  => S_Ready,
+            S_Sts_Data    => StsData,
+            S_Sts_Keep    => StsKeep,
+            S_Sts_Last    => StsLast,
+            S_Sts_Valid   => StsValid,
+            S_Sts_Ready   => StsReady_i,
+            Sts_Valid     => Sts_Valid,
+            Sts_Ready     => Sts_Ready,
+            Sts_App       => Sts_App,
             M_Axi_AwAddr  => AwAddr,
             M_Axi_AwLen   => AwLen,
             M_Axi_AwSize  => AwSize,
@@ -357,6 +421,9 @@ begin
             end if;
 
             -- Results
+            if Res_Valid = '1' and Res_Ready = '1' and Res_Eof = '1' then
+                O_v.EofCount := O_v.EofCount + 1;
+            end if;
             if Res_Valid = '1' and Res_Ready = '1' then
                 O_v.Results(O_v.ResCount mod MaxResults_c) := (Bytes => to_integer(unsigned(Res_Bytes)),
                                                                Sof => Res_Sof,
@@ -428,8 +495,18 @@ begin
                 O_v.BCount := O_v.BCount + 1;
             end if;
 
+            -- Status output: the packets taken; nothing without Status_g (S2-SS-06)
+            if Sts_Valid = '1' and Sts_Ready = '1' then
+                StsLog_i(O_v.StsCount mod MaxSts_c) <= Sts_App;
+                O_v.StsCount                        := O_v.StsCount + 1;
+            end if;
+            if not Status_g and (Sts_Valid = '1' or StsReady_i = '1') then
+                O_v.StsErr := O_v.StsErr + 1;
+                alert(ERROR, "status stream: TReady or status output valid without Status_g");
+            end if;
+
             -- ECC events
-            for i in 0 to 2 loop
+            for i in 0 to 3 loop
                 if EccSec(i) = '1' then
                     O_v.EccSec(i) := O_v.EccSec(i) + 1;
                 end if;

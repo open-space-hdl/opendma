@@ -33,6 +33,7 @@ by the RTL. The AXI4-Stream VVC of UVVM is not used: its BFM takes at most 32 `T
 | `w1024_s8` | 1024, 8, 2, 32, 8 | Widest ratio, shortest length width |
 | `w1024_s1024` | 1024, 1024, 256, 64, 12 | Widest stream and memory, bursts limited by 4 KB (32 beats) |
 | `s_w64_s8`, `s_w256_s16`, `s_w32_s32`, `s_w128_s64`, `s_w256_s128`, `s_w512_s256`, `s_w512_s512`, `s_w1024_s8`, `s_w1024_s1024` | as the configuration without `s_`, `Split_g` true | The stream split with every stream width (1 to 128 byte lanes), the shortest length width (several discard segments per packet) and bursts limited by 4 KB |
+| `t_w32_s32`, `t_w512_s256` | as the configuration without `t_`, `Split_g` and `Status_g` true | The status stream (phase c) |
 
 Every configuration has a data buffer of four bursts (`BufferBeats_g` = 4 x `BurstBeats_g` x `MemWidth_g` /
 `StreamWidth_g`); together the configurations simulate every memory width and every stream width, also with the
@@ -65,7 +66,8 @@ beats in all others. TC-S2-24 and TC-S2-25 take the expected chunks from this ta
 | 2 to 128 | 2, 4 | No |
 | 2 to 128 | 8 to 256 | Yes |
 
-Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batches of phases a and b.
+Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full regression once, with code
+coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 
@@ -99,6 +101,23 @@ Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the
 | `test_result_stall` (TC-S2-26) | The receiver of the results holds `Res_Ready` low in runs of 1 to 32 clock cycles, 50 to 95 % of the time: 16 packets of one buffer, with `Split_g` of one to four buffers, commanded back to back, every result in order with its bytes, start and end of packet, every buffer in memory. `Res_Ready` low while a queued result waits and the next transfer ends (with `Split_g` the full first buffer of a packet of two): both results in order when it rises. `Drain` while a queued result and one behind it wait: neither is returned, also not when `Res_Ready` rises; the core reset recovers the channel. Results that are not queued, under the same random runs: six transfers with SLVERR on their first burst (the error code, no end of packet, the rest of the packet flushed) and six transfers halted before their packet (0 bytes, no end of packet), then a complete packet. A packet cut by a halt whose first burst answers SLVERR only after the cut, while the result of the packet before is held (write responses 300 clock cycles late): both results in order, the error code and no end of packet for the cut packet, no flush (the packet after the restart is complete), in the configurations whose longest buffer holds two chunks | S2-RS-03, S2-RS-04, S2-RS-06, S2-HA-01, S2-HA-02, S2-SG-02 |
 | `test_chunk_full` (TC-S2-27) | 40 packets of one beat before any command: without `Split_g` they enter until the chunk buffer (32 descriptors) or the data buffer is full, then the stream waits for 500 clock cycles; with `Split_g` no beat enters (S2-SG-03). One command per packet, a buffer of two beats each: every packet once with its bytes and the end of packet, the bytes around each buffer unchanged, one result per packet. Without `Split_g` and with a data buffer of more than 40 beats: the packets before fill all but one descriptor of the chunk buffer, a longer packet the last one with its first chunk and waits open; `Run` falls: the stored packets and the rest of the open packet are discarded up to its `TLast`, no write, no result, `Stopped`, and the next packet after the restart is complete in its buffer | S2-ST-01, S2-HA-01, S2-HA-03, S2-SG-03 |
 | `test_job_stage` (TC-S2-28) | A packet of two full chunks with a last beat without valid bytes and a packet of one chunk, both in the data buffer before their commands, commanded back to back: the write master takes the write commands of both chunks while the feeder still moves the first one, the job of the empty beat fills the stage of the feed jobs, the first transfer queues its result, and the next transfer takes its chunk when the stage has space again: both results in command order with their bytes and the end of packet, the bytes in and around both buffers. The same with `Run` falling when the second command is accepted, while the stage is full: the stored packet is written completely with the end of packet, then `Stopped`; after the restart the next packet is complete | S2-RS-06, S2-ST-02, S2-HA-01, S2-HA-03 |
+
+### 3.1 Test cases of the status stream (phase c)
+
+Configurations of phase c (`Split_g` and `Status_g` true): `t_w32_s32` and `t_w512_s256`, as the configurations
+without `t_`. The harness gets a status source on `S_Sts_*` (an AXI4-Stream VVC of 32 bits with random gaps on
+request) and a status receiver on `Sts_*` (ready on request, with random stalls) that logs the status packets
+offered; a monitor fails on `S_Sts_Ready` or `Sts_Valid` '1' without `Status_g`. The tests of section 3 that run in
+the `s_` configurations also run in the `t_` configurations: the stream input, the writes and the results are those
+without the status stream.
+
+| Test ID | Description | Requirements |
+| --- | --- | --- |
+| `test_status_stream` (TC-S2-29) | 30 status packets of 6 words with random gaps, `TKeep` random, the receiver with random stalls: offered in order with words 2 to 6 as APP0 to APP4; packets of 1 to 5 words: the missing APP words 0; packets of 7 to 9 words: words after the sixth not offered; status packets sent while `Run` is '0' are taken; without `Status_g` (all other configurations) `S_Sts_Ready` and `Sts_Valid` stay '0' | S2-SS-01, S2-SS-02, S2-SS-06 |
+| `test_status_full` (TC-S2-30) | The receiver takes nothing: six status packets are taken (four in the status buffer, two in the width converter), then `S_Sts_Ready` stays '0' for 200 clock cycles; once the receiver takes them the seventh follows; all offered in order. Again with the fourth packet of eight words, whose first six words take the last entry of the buffer: its last two words are dropped while the buffer is full, two more packets still fit, the next waits | S2-SS-01, S2-SS-02 |
+| `test_status_pairing` (TC-S2-31) | Data packets A (written, its status taken), B (cut by the fall of `Run` inside the packet), C (sent to the port after `Run` falls, waiting there) and their status packets: B's status packet before the start, after the start but before the first packet after the start, and in the next status packet; after `Run` rises the first status packet offered is the one sent for C, also when B's arrives later; two halts with a cut packet each and no written packet between them: both status packets dropped; a start without a cut packet drops nothing | S2-SS-03 |
+| `test_status_reset` (TC-S2-32) | `Drain` rises with status packets in the buffer and one being received: `S_Sts_Ready` '0' and nothing offered while it lasts; after `Rst` nothing is offered, the counts are zero (a start after `Rst` drops nothing), the next status packet is offered | S2-SS-04 |
+| `test_ecc` (TC-S2-13), configurations of phase c | Single and double errors injected into the status buffer (bit 3) in parity and in data mode: the events at bit 3 only, one per status packet with the error (also a dropped one), the APP words unchanged except APP0 bits 0 and 1 for a double error in data mode; a single and a double error in an entry that waits at the buffer output while the receiver takes nothing: no event while it waits, one when it is taken | S2-SS-05 |
 
 ## 4. Requirement coverage
 

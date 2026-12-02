@@ -2,16 +2,13 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774135321 on commit d045c72 (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_sg_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.0 on commit ad726b1
-with Open Logic 4.7.0-ft.10 (sources and testbenches as in fee4598), with code coverage and in the optimised run without
-it, and all of them passed; the code coverage of the core is in `docs/coverage.md`.
-
-The test end changed after this run (`odmaTestEnd`, see the verification report of `odma_pkg`); the tests of this bench
-expect no alerts, so their results are unchanged.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.2 on commit d045c72
+with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
+`docs/coverage.md`.
 
 | Testbench | Tests | Passed |
 | --- | --- | --- |
@@ -41,6 +38,7 @@ Findings:
 | The counters of the window stopped the simulation with a range error right after a clock edge: the buffer output and the command handshake follow the edge one delta cycle after the registers, so one delta cycle combined the pop of the last cycle with the new count. At a clock edge the counts never leave 0 to 2 | The counters are modular 2-bit values and the queue of the issued commands is written without an index from a count, so no delta cycle produces an out-of-range value; no saturation logic |
 | A fetch could start in the clock cycle between the arrival of a stale descriptor and its check at the head of the buffer | A fetched stale descriptor stops further fetch requests at once (`StaleHold`, architecture section 4.3); TC-SG-07 checks that nothing behind it is fetched |
 | The cyclic test expected a status write for every command; at the halt that ends the ring, the S2MM model ends its transfer without data | Correct behaviour (interpretation SGI-10): the test expects every completed descriptor written |
+| `Halted` was set in the clock cycle after the last fetch of a channel ended while `Run` was '0' and after the last result and its status write, while the fetched descriptor was written into the buffer but not yet at the buffer output; `CurPtr`, which `Halted` freezes, then held the next descriptor to fetch, so a restart from `CURDESC` skipped a descriptor that was never started (issue #45, versions 0.1.0 to 0.2.1) | The halt also waits until the buffer is empty or its output valid (architecture section 4.7); TC-SG-11 halts in this window for both channels and restarts from `CURDESC` |
 | TC-SG-18 ran only with the generic defaults of the testbench, outside the six configurations: the test list of the VUnit configuration did not name it | The list names every test; TC-SG-18 runs in all six configurations. The VUnit configuration of every testbench checks that its lists of tests and configurations match the tests of the testbench, so that a test missing from a list stops the run |
 
 ## 3. Generic ranges
@@ -79,6 +77,7 @@ passes all of them:
 | The slave error code for every failed status write | TC-SG-18 |
 | The priorities of the arbiters swapped | TC-SG-10 |
 | The status written to the `CONTROL` word | TC-SG-02 |
+| The halt without the fetched descriptor at the buffer output | TC-SG-11 |
 
 One more fault, in a branch that withdrew a granted access when a drain came before the master had taken the
 command, survived. It is not equivalent, but its window of about one clock cycle cannot be reached through the ports.

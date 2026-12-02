@@ -6,7 +6,7 @@ is written and its regression is green.
 ## Technology readiness
 
 The core is at **TRL 3** for the phases a and b: fully verified by simulation. Direct Register Mode and Scatter/Gather
-Mode pass every test in GHDL and in QuestaSim, with and without code coverage; code coverage is closed or justified
+Mode pass every test in GHDL and in QuestaSim with code coverage; code coverage is closed or justified
 ([coverage](coverage.md)). The core is not tested on hardware and has no flight heritage. The
 [TRL page](https://openspacehdl.org/trl/) explains what the levels mean for an IP core.
 

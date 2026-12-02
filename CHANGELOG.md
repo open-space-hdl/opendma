@@ -18,6 +18,13 @@ Register Mode and Scatter/Gather Mode, unchanged.
   output (`odma_sg`, architecture section 4.7). Affected: 0.1.0 to 0.2.1. A soft reset before the restart, as the
   drivers do, avoids it. TC-SG-11 halts in this window in every configuration of `odma_sg_tb`.
 
+### Verification
+
+- The full GHDL regression of 1048 tests in the CI of the release pull request (run 46774135321) and the full QuestaSim
+  regression with code coverage on d045c72 pass. Code coverage (merged over all tests): statements 1190 of 1190,
+  branches 676 of 677, conditions 327 of 349, expressions 124 of 144; the misses are those of 0.2.0 and keep their
+  justification in `docs/coverage.md`.
+
 ## [0.2.1] - 2026-11-18
 
 Open Logic 4.8.0-ft.2. No port, generic, register or behaviour of OpenDMA changes. Technology readiness level 3 for

@@ -52,7 +52,8 @@ between the channels: MM2S memory 64 bits, stream 32 bits, bursts of 16 beats, a
 bits, stream 64 bits, bursts of 32 beats, a buffer of 256 beats; `StsCntrlStrm_g` and `MicroDma_g` true,
 `UseRxLength_g` false.
 
-Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage at the end of each batch.
+Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full regression once, with code
+coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 

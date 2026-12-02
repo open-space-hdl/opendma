@@ -60,8 +60,8 @@ writes from 0x7_0000 to 0x7_0FFF in `test_sg_errors` (`ERR_DESC_READ_BASE` and `
 0x6_1000 and 0x7_1000 on. The descriptor chains of the model are rings at 64-byte aligned addresses 0x1C0 apart, so that
 they cross 4 KB boundaries; their buffers are unaligned, some across a 4 KB boundary, and each holds one packet (MM2S
 descriptors with `TXSOF` and `TXEOF`, S2MM packets of at most the buffer length), except in `test_sg_multi_buffer` and
-`test_sg_boundary_rate`. Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batches of
-phases a and b.
+`test_sg_boundary_rate`. Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full
+regression once, with code coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 

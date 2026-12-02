@@ -2,14 +2,13 @@
 
 ## 1. Test results
 
-Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774039700 on commit c336368 (its
+Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46854081557 on commit b83c054 (its
 `results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_sg_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of phases a and b in release 0.2.0
-(commit ad726b1, Open Logic 4.7.0-ft.10), with code coverage and in the optimised run without it, and all of them
-passed; the code coverage of the core is in `docs/coverage.md`. The tests of phase c run in QuestaSim with the release
-that contains them.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.3.0 on commit 36e4e22
+with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
+`docs/coverage.md`.
 
 | Testbench | Tests | Passed |
 | --- | --- | --- |
@@ -42,7 +41,7 @@ Findings:
 | TC-SG-23 placed the tail at the descriptor with `RXEOF`, so no descriptor followed the packet: a fault that did not stop the engine at a receive length that does not match passed | The cases that do not match place the tail three descriptors after the packet; TC-SG-23 checks that at most the descriptor after the packet was issued and that `CURDESC` stays at the descriptor with `RXEOF` |
 | The largest packet of TC-SG-23 (two full buffers) stayed below 2**(`LengthWidth_g` + 1), so a fault that let the count of the packet bytes wrap passed | A packet of three full buffers saturates the count; with a wrapping count its APP4 (the sum modulo 2**`LengthWidth_g`) would match |
 | The logs of the user application fields were fields of the observation record of the harness, which the harness assigns every clock cycle: arrays of that size in the record made the simulations about 100 times slower | The logs are signals of their own, written once per command and per status packet |
-| `Halted` was set in the clock cycle after a fetch ended, while its descriptor was written into the buffer but not yet at the buffer output; `CurPtr`, which `Halted` freezes, then held the next descriptor to fetch, so a restart from `CURDESC` skipped a descriptor that was never started. TC-SG-11 found it in the `app` configurations, where the fetch of 13 words ends after the last result; the window exists with 8 words as well | The halt also waits until the buffer is empty or its output valid (architecture section 4.7); TC-SG-11 passes in every configuration |
+| `Halted` was set in the clock cycle after a fetch ended, while its descriptor was written into the buffer but not yet at the buffer output; `CurPtr`, which `Halted` freezes, then held the next descriptor to fetch, so a restart from `CURDESC` skipped a descriptor that was never started. TC-SG-11 found it in the `app` configurations, where the fetch of 13 words ends after the last result; the window exists with 8 words as well (issue #45, affected 0.1.0 to 0.2.1, fixed for 0.2.x in release 0.2.2 with the same change) | The halt also waits until the buffer is empty or its output valid (architecture section 4.7); TC-SG-11 passes in every configuration |
 | The stale sweep of TC-SG-12 raised `Drain` 0 to 40 clock cycles after the fetch handshake; with 13 words the descriptor reaches the head later, so no drain time came after the event | The sweep runs to 50 clock cycles |
 | TC-SG-06 and TC-SG-16 built S2MM packets of several buffers above 255 bytes in `app_rx_lw8`; APP4 carries at most 2**`LengthWidth_g` - 1 bytes, so these packets never match (SG-AP-04) and the engine reported `DMAIntErr`, as specified | With `UseRxLength_g` the tests keep every packet within 2**`LengthWidth_g` - 1 bytes |
 | TC-SG-18 ran only with the generic defaults of the testbench, outside the six configurations: the test list of the VUnit configuration did not name it | The list names every test; TC-SG-18 runs in all six configurations. The VUnit configuration of every testbench checks that its lists of tests and configurations match the tests of the testbench, so that a test missing from a list stops the run |

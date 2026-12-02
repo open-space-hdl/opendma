@@ -2,19 +2,13 @@
 
 ## 1. Test results
 
-Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46780052997 on commit d69394a (its
+Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46854081557 on commit b83c054 (its
 `results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_pkg_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.0 on commit ad726b1
-with Open Logic 4.7.0-ft.10 (sources and testbenches as in fee4598), with code coverage and in the optimised run without
-it, and all of them passed; the code coverage of the core is in `docs/coverage.md`.
-
-The test end of `tb/odma_tb_pkg.vhd` changed after that run, in commit 71f488c: it compares the alert counters of every
-level itself and ends the simulation with a failure on a difference, whatever the stop limits of the test. On 71f488c
-QuestaSim ran the 16 tests of `odma_pkg_tb` again, with code coverage and in the optimised run without it, and all of
-them passed. The change can alter the result only of a test with expected alerts, and every such test is in this
-bench.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.3.0 on commit 36e4e22
+with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
+`docs/coverage.md`.
 
 | Test ID | Test case | Status |
 | --- | --- | --- |

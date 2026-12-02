@@ -66,7 +66,8 @@ beats in all others. TC-S2-24 and TC-S2-25 take the expected chunks from this ta
 | 2 to 128 | 2, 4 | No |
 | 2 to 128 | 8 to 256 | Yes |
 
-Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batches of phases a and b.
+Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full regression once, with code
+coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 

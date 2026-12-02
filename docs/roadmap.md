@@ -5,14 +5,15 @@ is written and its regression is green.
 
 ## Technology readiness
 
-The core is at **TRL 3** for the phases a and b: fully verified by simulation. Direct Register Mode and Scatter/Gather
-Mode pass every test in GHDL and in QuestaSim, with and without code coverage; code coverage is closed or justified
+The core is at **TRL 3** for the phases a to c: fully verified by simulation. Direct Register Mode, Scatter/Gather Mode
+and the control and status streams with the receive length and the micro DMA configuration pass every test in GHDL and
+in QuestaSim with code coverage; code coverage is closed or justified
 ([coverage](coverage.md)). The core is not tested on hardware and has no flight heritage. The
 [TRL page](https://openspacehdl.org/trl/) explains what the levels mean for an IP core.
 
 | Next level | What is needed | State |
 | --- | --- | --- |
-| TRL 3 of phase c | The control and status streams implemented and fully verified by simulation (GHDL and QuestaSim, code coverage closed), traceability matrix complete | Implemented and verified in GHDL; QuestaSim with code coverage in the release 0.3.0 |
+| TRL 3 of phase c | The control and status streams implemented and fully verified by simulation (GHDL and QuestaSim, code coverage closed), traceability matrix complete | Reached with release 0.3.0 |
 | TRL 4 | Synthesis and timing closure on a target FPGA; hardware test with the drivers of a processor system as part of a reference system of the family; hardware test plan and test report | Open |
 
 ## Development phases
@@ -21,7 +22,7 @@ Mode pass every test in GHDL and in QuestaSim, with and without code coverage; c
 | --- | --- | --- |
 | a | Direct Register Mode: MM2S and S2MM channels, register bank, interrupts, errors, soft reset | Done: verified with GHDL and QuestaSim, code coverage closed or justified |
 | b | Scatter/Gather Mode: descriptor engine, cyclic mode, interrupt coalescing and delay, packets of several buffers, keyhole | Done: verified with GHDL and QuestaSim, code coverage closed or justified |
-| c | Control and status streams (user application fields), receive length, micro DMA | Done in GHDL; QuestaSim with code coverage in the release 0.3.0 |
+| c | Control and status streams (user application fields), receive length, micro DMA | Done: verified with GHDL and QuestaSim, code coverage closed or justified |
 | d | Driver tests on hardware (bare-metal and Linux on a processor system) as part of a reference system of the family | Open |
 
 ## Modules

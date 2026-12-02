@@ -590,8 +590,9 @@ begin
 
             elsif run("test_seq_player") then
                 log(ID_LOG_HDR, "TC-PKG-09 sequence player");
+                -- The looped streams also serve as the status stream (U, VVC 0) and the control stream (C, VVC 1)
                 odmaSequence(tb_path(runner_cfg) & "sequences/player_ok.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT, 0, 1,
-                             Mm2sIrq, S2mmIrq, ClkPeriod_c);
+                             Mm2sIrq, S2mmIrq, ClkPeriod_c, 1, 0);
 
             elsif run("test_seq_errors") then
                 log(ID_LOG_HDR, "TC-PKG-10 sequence player failures");
@@ -609,6 +610,10 @@ begin
                              0, 1, Mm2sIrq, S2mmIrq, ClkPeriod_c);
                 increment_expected_alerts_and_stop_limit(TB_ERROR, 1);
                 odmaSequence(tb_path(runner_cfg) & "sequences/error_wait.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT,
+                             0, 1, Mm2sIrq, S2mmIrq, ClkPeriod_c);
+                -- C and U in a bench without the control and status stream VVCs
+                increment_expected_alerts_and_stop_limit(TB_ERROR, 2);
+                odmaSequence(tb_path(runner_cfg) & "sequences/error_no_cntrl_sts.txt", AXILITE_VVCT, 0, AXISTREAM_VVCT,
                              0, 1, Mm2sIrq, S2mmIrq, ClkPeriod_c);
 
             elsif run("test_mem_fill") then

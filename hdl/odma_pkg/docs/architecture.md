@@ -86,7 +86,9 @@ number and the first 60 characters of the line, within the 300 characters of the
 | `I <MM2S or S2MM> <0 or 1> <timeout>` | Wait until the interrupt output has the level, at most `timeout` clock cycles |
 | `S <bytes>` | Queue a packet on the S2MM stream VVC (bytes in hexadecimal, separated by spaces; at most 16384 bytes, the limit of the VVC) |
 | `E <bytes>` | Queue an expected packet on the MM2S stream VVC |
-| `A [<timeout>]` | Wait until the stream VVCs have executed their queues, at most `timeout` clock cycles (default 1000000) |
+| `C <bytes>` | Queue an expected control packet on the control stream VVC (phase c; a TB_ERROR alert in a bench without it) |
+| `U <bytes>` | Queue a status packet on the status stream VVC (phase c; a TB_ERROR alert in a bench without it) |
+| `A [<timeout>]` | Wait until the stream VVCs (with the control and status stream VVCs of a bench that has them) have executed their queues, at most `timeout` clock cycles (default 1000000) |
 | `T <index> [<timeout>]` | Wait until the S packet with the index (counted from 0 in the file, at most 4096 packets) is sent, at most `timeout` clock cycles (default 1000000); later packets may still wait in the queue |
 | `D <cycles>` | Wait |
 | `L <text>` | Log the text |

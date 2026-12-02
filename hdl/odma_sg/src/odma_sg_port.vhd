@@ -9,7 +9,8 @@
 -- Descriptor port of the Scatter/Gather engine (SG-3): round-robin arbitration of the descriptor
 -- fetches and of the status writes of both channel engines on one AXI4 master with 32 data bits,
 -- one fetch and one status write at a time; the read words go to the owner of the fetch, every
--- access ends with an end pulse and its error code.
+-- access ends with an end pulse and its error code. With App_g (phase c) an MM2S fetch has 13
+-- beats and an S2MM status write 6.
 --
 -- Documentation: hdl/odma_sg/docs/architecture.md
 
@@ -22,6 +23,7 @@ library ieee;
 
 library olo;
     use olo.olo_ft_pkg_ecc.all;
+    use olo.olo_base_pkg_math.all;
 
 library work;
     use work.odma_pkg.all;
@@ -31,7 +33,8 @@ library work;
 ---------------------------------------------------------------------------------------------------
 entity odma_sg_port is
     generic (
-        AddrWidth_g : positive range 32 to 64
+        AddrWidth_g : positive range 32 to 64;
+        App_g       : boolean := false
     );
     port (
         -- Control Signals
@@ -56,13 +59,13 @@ entity odma_sg_port is
         -- Status writes of the MM2S engine
         Mm2sUpd_Req         : in    std_logic;
         Mm2sUpd_Addr        : in    std_logic_vector(AddrWidth_g - 1 downto 0);
-        Mm2sUpd_Data        : in    std_logic_vector(31 downto 0);
+        Mm2sUpd_Data        : in    std_logic_vector(191 downto 0);
         Mm2sUpd_Ack         : out   std_logic;
         Mm2sUpd_End         : out   std_logic;
         -- Status writes of the S2MM engine
         S2mmUpd_Req         : in    std_logic;
         S2mmUpd_Addr        : in    std_logic_vector(AddrWidth_g - 1 downto 0);
-        S2mmUpd_Data        : in    std_logic_vector(31 downto 0);
+        S2mmUpd_Data        : in    std_logic_vector(191 downto 0);
         S2mmUpd_Ack         : out   std_logic;
         S2mmUpd_End         : out   std_logic;
         -- Error code of a status write (to its owner)
@@ -113,10 +116,13 @@ end entity;
 ---------------------------------------------------------------------------------------------------
 architecture rtl of odma_sg_port is
 
-    -- Beats of a fetch (8 words) and of a status write (1 word)
-    constant SizeBits_c   : positive                                  := 5;
-    constant FetchBeats_c : std_logic_vector(SizeBits_c - 1 downto 0) := std_logic_vector(to_unsigned(8, SizeBits_c));
-    constant UpdBeats_c   : std_logic_vector(SizeBits_c - 1 downto 0) := std_logic_vector(to_unsigned(1, SizeBits_c));
+    -- Beats of a fetch (8 words, an MM2S fetch with the user application fields 13) and of a status write (1 word, an
+    -- S2MM status write with the user application fields 6), architecture section 12.5
+    constant SizeBits_c       : positive := 5;
+    constant Mm2sFetchBeats_c : positive := choose(App_g, 13, 8);
+    constant S2mmFetchBeats_c : positive := 8;
+    constant Mm2sUpdBeats_c   : positive := 1;
+    constant S2mmUpdBeats_c   : positive := choose(App_g, 6, 1);
 
     -- Requesters of the arbiters: bit 1 MM2S, bit 0 S2MM
     constant ArbMm2s_c : natural := 1;
@@ -130,6 +136,7 @@ architecture rtl of odma_sg_port is
         Rd      : ReadFsm_t;
         RdOwner : std_logic_vector(1 downto 0);
         RdAddr  : std_logic_vector(AddrWidth_g - 1 downto 0);
+        RdSize  : std_logic_vector(SizeBits_c - 1 downto 0);
         RdLast  : std_logic;
         RdResp  : std_logic;
         RdErr   : XferErr_t;
@@ -138,7 +145,9 @@ architecture rtl of odma_sg_port is
         Wr      : WriteFsm_t;
         WrOwner : std_logic_vector(1 downto 0);
         WrAddr  : std_logic_vector(AddrWidth_g - 1 downto 0);
-        WrData  : std_logic_vector(31 downto 0);
+        WrData  : std_logic_vector(191 downto 0);
+        WrSize  : std_logic_vector(SizeBits_c - 1 downto 0);
+        WrLeft  : natural range 0 to 5;
         WrCmd   : std_logic;
         WrDat   : std_logic;
         WrErr   : XferErr_t;
@@ -235,8 +244,10 @@ begin
                     v.RdOwner := RdGrant;
                     if RdGrant(ArbMm2s_c) = '1' then
                         v.RdAddr := Mm2sFetch_Addr;
+                        v.RdSize := std_logic_vector(to_unsigned(Mm2sFetchBeats_c, SizeBits_c));
                     else
                         v.RdAddr := S2mmFetch_Addr;
+                        v.RdSize := std_logic_vector(to_unsigned(S2mmFetchBeats_c, SizeBits_c));
                     end if;
                     v.Rd := Command_s;
                 end if;
@@ -285,9 +296,13 @@ begin
                     if WrGrant(ArbMm2s_c) = '1' then
                         v.WrAddr := Mm2sUpd_Addr;
                         v.WrData := Mm2sUpd_Data;
+                        v.WrSize := std_logic_vector(to_unsigned(Mm2sUpdBeats_c, SizeBits_c));
+                        v.WrLeft := Mm2sUpdBeats_c - 1;
                     else
                         v.WrAddr := S2mmUpd_Addr;
                         v.WrData := S2mmUpd_Data;
+                        v.WrSize := std_logic_vector(to_unsigned(S2mmUpdBeats_c, SizeBits_c));
+                        v.WrLeft := S2mmUpdBeats_c - 1;
                     end if;
                     v.WrCmd := '0';
                     v.WrDat := '0';
@@ -300,7 +315,13 @@ begin
                     v.WrCmd := '1';
                 end if;
                 if Wr_Valid = '1' and Wr_Ready = '1' then
-                    v.WrDat := '1';
+                    -- The words of the access, the lowest first (architecture section 12.5)
+                    if r.WrLeft = 0 then
+                        v.WrDat := '1';
+                    else
+                        v.WrLeft := r.WrLeft - 1;
+                        v.WrData := x"00000000" & r.WrData(191 downto 32);
+                    end if;
                 end if;
                 if v.WrCmd = '1' and v.WrDat = '1' then
                     v.WrErr := ErrNone_c;
@@ -357,6 +378,7 @@ begin
                 r.Rd      <= Idle_s;
                 r.RdOwner <= (others => '0');
                 r.RdAddr  <= (others => '0');
+                r.RdSize  <= (others => '0');
                 r.RdLast  <= '0';
                 r.RdResp  <= '0';
                 r.RdErr   <= ErrNone_c;
@@ -365,6 +387,8 @@ begin
                 r.WrOwner <= (others => '0');
                 r.WrAddr  <= (others => '0');
                 r.WrData  <= (others => '0');
+                r.WrSize  <= (others => '0');
+                r.WrLeft  <= 0;
                 r.WrCmd   <= '0';
                 r.WrDat   <= '0';
                 r.WrErr   <= ErrNone_c;
@@ -392,16 +416,16 @@ begin
             Clk               => Clk,
             Rst               => Rst,
             CmdWr_Addr        => r.WrAddr,
-            CmdWr_Size        => UpdBeats_c,
+            CmdWr_Size        => r.WrSize,
             CmdWr_LowLat      => '0',
             CmdWr_Valid       => CmdWr_Valid,
             CmdWr_Ready       => CmdWr_Ready,
             CmdRd_Addr        => r.RdAddr,
-            CmdRd_Size        => FetchBeats_c,
+            CmdRd_Size        => r.RdSize,
             CmdRd_LowLat      => '0',
             CmdRd_Valid       => CmdRd_Valid,
             CmdRd_Ready       => CmdRd_Ready,
-            Wr_Data           => r.WrData,
+            Wr_Data           => r.WrData(31 downto 0),
             Wr_Be             => "1111",
             Wr_Valid          => Wr_Valid,
             Wr_Ready          => Wr_Ready,

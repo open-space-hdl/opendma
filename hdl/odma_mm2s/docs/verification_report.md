@@ -2,20 +2,18 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774039700 on commit c336368 (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_mm2s_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.0 on commit ad726b1
-with Open Logic 4.7.0-ft.10 (sources and testbenches as in fee4598), with code coverage and in the optimised run without
-it, and all of them passed; the code coverage of the core is in `docs/coverage.md`.
-
-The test end changed after this run (`odmaTestEnd`, see the verification report of `odma_pkg`); the tests of this bench
-expect no alerts, so their results are unchanged.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of phases a and b in release 0.2.0
+(commit ad726b1, Open Logic 4.7.0-ft.10), with code coverage and in the optimised run without it, and all of them
+passed; the code coverage of the core is in `docs/coverage.md`. The tests of phase c run in QuestaSim with the release
+that contains them.
 
 | Testbench | Tests | Passed |
 | --- | --- | --- |
-| `odma_mm2s_tb` | 352 (20 test cases: 16 in all 20 configurations, TC-MM-16 to TC-MM-18 and TC-MM-20 in the eight `j_` configurations) | 352 |
+| `odma_mm2s_tb` | 418 (23 test cases: 17 in all 22 configurations, TC-MM-16 to TC-MM-18 and TC-MM-20 in the ten `j_` and `c_` configurations, TC-MM-22 and TC-MM-23 in the two `c_` configurations) | 418 |
 
 ## 2. Summary
 
@@ -62,6 +60,8 @@ Findings:
 | The write path of `olo_axi_master_full` of Open Logic 4.7.0-ft.6 stalls after a command whose size lies in the last user data word below 2**`UserTransactionSizeBits_g` (found with `odma_s2mm`, gap G14) | The read master runs with `UserTransactionSizeBits_g` = `LengthWidth_g` + 1 like the write master; the regression of this module passes with it |
 | A counter of the read commands outstanding at the read master entered `Stopped`; a fault that ignored it passed every test | The counter is removed: a transfer entry with a read is popped only after its response, so an empty transfer buffer already means that no read is outstanding (architecture section 6) |
 | TC-MM-13 injected the error into the first word of a transfer, which left the read data buffer at once; a fault that did not qualify the ECC event with the handshake passed | TC-MM-13 injects into a transfer that waits at the output of the buffers behind another transfer |
+| The control buffer of four entries holds five control packets: the width converter keeps one in its output register; TC-MM-22 found a fifth command with the start of packet accepted while the control stream peer took nothing | MM-CS-03 asks for at least four control packets, the architecture (section 9.3) gives five; TC-MM-22 checks five commands accepted and the sixth waiting |
+| The log of the control packets was a field of the observation record of the harness, which the harness assigns every clock cycle: an array of that size in the record made the simulations about 100 times slower | The log is a signal of its own, written once per control packet |
 | The memory was filled with a count pattern that repeats every 256 bytes, so a read from an address wrong by a multiple of 256 bytes (a later burst at the address of the first one, a wrong 4 KB page after a split) delivered the expected bytes | The memory model fills a pattern that depends on every address bit (`odmaMemByte`, requirement PKG-10 of `odma_pkg`); the checker compares with the memory contents at the address of each byte. Three address faults are in the table of section 5 |
 
 ## 3. Response codes
@@ -83,7 +83,8 @@ read.
 | `BurstBeats_g` | 2 to 256, powers of 2 | 2, 4, 8, 16, 32, 256 | 2, 256 |
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | four bursts | two bursts, four bursts |
 | `ReadBursts_g` | 2 to 8 | 2 (`w32_s32_r2`), 6, 8 (`w256_s128_r8`) | 2, 6, 8 (in the core, `Mm2sReadBursts_g`); 9 rejected |
-| `Join_g` | boolean | false, true (the `j_` configurations) | false, true (in the core, Scatter/Gather Mode) |
+| `Join_g` | boolean | false, true (the `j_` and `c_` configurations) | false, true (in the core, Scatter/Gather Mode) |
+| `Control_g` | boolean | false, true (the `c_` configurations) | false |
 
 ## 5. Checks of the testbench
 
@@ -115,5 +116,10 @@ at least one test case; the RTL of the repository passes all of them:
 | A keyhole buffer checked against the top of the address space | TC-MM-19 |
 | The slave error code for every failed read | TC-MM-15 |
 | A drain pops an entry only together with its read response (an entry without a read stays at the head) | TC-MM-10 |
+| The flag word of the control packet 0xA0000001 | TC-MM-21 |
+| A command with the start of packet accepted while the control buffer is full | TC-MM-22 |
+| A control packet for every command, also without the start of packet | TC-MM-21 |
+| The control stream sends during a drain | TC-MM-23 |
+| `TLast` on every word of a control packet | TC-MM-21 |
 
 The recovery branches of the state machines (`when others`) cannot be reached through the ports.

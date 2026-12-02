@@ -90,11 +90,11 @@ spread over several buffers, and keyhole writes; and phase c: the status stream 
 | S2-SG-03 | With `Split_g`, when no next command is available for the rest of a packet, the rest shall wait at the stream input (`S_S2mm_Ready` = '0') until the next command arrives; a packet that starts while no command is active waits in the same way. | `DESCMGMT.TAIL` |
 | S2-SG-04 | A command with keyhole shall write its buffer with FIXED bursts of at most 16 beats at the command address with the bits below the memory data width cleared, every write of the transfer at that address, the bytes packed from lane 0 as for an incrementing write of the same number of memory words, in DR mode and in Scatter/Gather Mode; S2-WR-04 does not apply, because every beat accesses the memory word at that address, which lies in the address space. | `*_DMACR.Keyhole` |
 
-### 3.8 Requirements of phase c
+### 3.8 Status stream (S2-3, phase c)
 
 | ID | Requirement | PG021 items |
 | --- | --- | --- |
-| S2-SS-01 | With `Status_g` the channel shall have a status stream port, an AXI4-Stream slave with 32 data bits, `TKeep` and `TLast`, ready while the status buffer has space and `Drain` is '0', also while the channel is halted. | `STRM.STS` |
+| S2-SS-01 | With `Status_g` the channel shall have a status stream port, an AXI4-Stream slave with 32 data bits, `TKeep` and `TLast`, ready while it can store the words of a status packet and `Drain` is '0', also while the channel is halted; the channel shall hold at least four status packets that the engine has not taken. | `STRM.STS` |
 | S2-SS-02 | The channel shall offer the status packets on its status output (`Sts_Valid`, `Sts_Ready`, `Sts_App`) in the order they arrive: words 2 to 6 of a packet as APP0 to APP4, 0 for the APP words that a shorter packet does not carry; the first word, words after the sixth and `TKeep` shall not be evaluated (interpretation I16). | `STRM.STS`, `DESC.S2MM_APP`, `DESC.S2MM_APP4` |
 | S2-SS-03 | The channel shall count the packets whose first beat the S2MM stream port accepts and that have not taken a status packet through the status output. When `Run` rises, the status packets of that many packets shall be dropped, those in the status buffer at once and the others when they arrive, before a status packet is offered again (interpretation I17). | `STRM.STS` |
 | S2-SS-04 | While `Drain` is '1' the status stream port shall not be ready and no status packet shall be offered; after `Rst` the status buffer shall be empty and the counts of S2-SS-03 zero. | `S2MM_DMACR.Reset`, `RST.HARD` |

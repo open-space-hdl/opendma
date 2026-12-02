@@ -109,6 +109,8 @@ package odma_sg_tb_pkg is
     );
 
     -- Logs of the harness
+    subtype App_t is std_logic_vector(159 downto 0);
+
     type Cmd_r is record
         Addr    : Addr_t;
         Length  : natural;
@@ -154,6 +156,34 @@ package odma_sg_tb_pkg is
     type EventLog_a is array (0 to 1) of EventLog_t;
     type Count16_t is array (0 to 3) of natural;
 
+    -- Status source of the S2MM channel model (phase c): offers status packets while Hold is '0'; status packet n
+    -- (counted from Base) is Apps(n - Base) for n - Base < Count, otherwise StsDefault_c with the length of its
+    -- packet in the low LengthWidth_g bits of APP4
+    constant MaxSts_c : positive := 16;
+
+    type Apps_t is array (0 to MaxSts_c - 1) of App_t;
+
+    -- With Hold '1' the source offers only the first Free status packets counted from Base
+    type StsCfg_r is record
+        Hold  : std_logic;
+        Free  : natural;
+        Base  : natural;
+        Count : natural;
+        Apps  : Apps_t;
+    end record;
+
+    constant StsDefault_c : App_t := x"0FEDCBA9" & x"13579BDF" & x"2468ACE0" & x"5A5A0F0F" & x"C3C3E1E1";
+
+    constant StsCfgDefault_c : StsCfg_r := (
+        Hold  => '0',
+        Free  => 0,
+        Base  => 0,
+        Count => 0,
+        Apps  => (others => (others => '0'))
+    );
+
+    type AppLog_t is array (0 to LogDepth_c - 1) of App_t;
+
     -- Observations of the harness; a cycle number is the count of rising clock edges before that cycle
     type Obs_r is record
         Cycle     : natural;
@@ -178,6 +208,14 @@ package odma_sg_tb_pkg is
         Idle      : Sl_a;      -- Levels of the DUT
         Stopped   : Sl_a;
         CurPtr    : Addr_a;
+        StsCount  : natural;   -- Status packets taken by the S2MM engine (phase c)
+        EofCount  : natural;   -- S2MM results with the end of packet, aligned to StsCount at Rst
+    end record;
+
+    -- Logs of phase c, updated per event only: APP0 to APP4 of MM2S command n, of status packet n taken
+    type AppObs_r is record
+        Cmds : AppLog_t;
+        Sts  : AppLog_t;
     end record;
 
 end package;

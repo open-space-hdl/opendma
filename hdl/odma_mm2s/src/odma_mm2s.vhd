@@ -7,7 +7,8 @@
 -- Description
 ---------------------------------------------------------------------------------------------------
 -- Memory to stream channel of OpenDMA (MM-1, MM-2): reads the buffer of each transfer command
--- through an AXI4 read master and sends it on the MM2S stream.
+-- through an AXI4 read master and sends it on the MM2S stream (MM-1, MM-2); with Control_g the
+-- control stream with the user application fields of the commands with the start of packet (MM-3).
 --
 -- Documentation: hdl/odma_mm2s/docs/architecture.md
 
@@ -36,7 +37,8 @@ entity odma_mm2s is
         BurstBeats_g  : positive                := 16;
         BufferBeats_g : positive                := 64;
         ReadBursts_g  : positive                := 6;
-        Join_g        : boolean                 := false
+        Join_g        : boolean                 := false;
+        Control_g     : boolean                 := false
     );
     port (
         -- Control Signals
@@ -47,9 +49,10 @@ entity odma_mm2s is
         Cmd_Ready     : out   std_logic;
         Cmd_Addr      : in    std_logic_vector(AddrWidth_g - 1 downto 0);
         Cmd_Length    : in    std_logic_vector(LengthWidth_g - 1 downto 0);
-        Cmd_Sof       : in    std_logic                    := '1';
-        Cmd_Eof       : in    std_logic                    := '1';
-        Cmd_Keyhole   : in    std_logic                    := '0';
+        Cmd_Sof       : in    std_logic                      := '1';
+        Cmd_Eof       : in    std_logic                      := '1';
+        Cmd_Keyhole   : in    std_logic                      := '0';
+        Cmd_App       : in    std_logic_vector(159 downto 0) := (others => '0');
         -- Transfer result
         Res_Valid     : out   std_logic;
         Res_Ready     : in    std_logic;
@@ -81,12 +84,18 @@ entity odma_mm2s is
         M_Mm2s_Last   : out   std_logic;
         M_Mm2s_Valid  : out   std_logic;
         M_Mm2s_Ready  : in    std_logic;
-        -- FT buffers: 0 read data buffer, 1 transfer buffer, 2 response buffer
-        Ecc_Sec       : out   std_logic_vector(2 downto 0);
-        Ecc_Ded       : out   std_logic_vector(2 downto 0);
-        EccInj_Valid  : in    std_logic_vector(2 downto 0) := (others => '0');
-        EccInj_Double : in    std_logic                    := '0';
-        EccInj_Data   : in    std_logic                    := '0'
+        -- Control stream (phase c, Control_g)
+        M_Cntrl_Data  : out   std_logic_vector(31 downto 0);
+        M_Cntrl_Keep  : out   std_logic_vector(3 downto 0);
+        M_Cntrl_Last  : out   std_logic;
+        M_Cntrl_Valid : out   std_logic;
+        M_Cntrl_Ready : in    std_logic                      := '0';
+        -- FT buffers: 0 read data buffer, 1 transfer buffer, 2 response buffer, 3 control buffer (Control_g)
+        Ecc_Sec       : out   std_logic_vector(3 downto 0);
+        Ecc_Ded       : out   std_logic_vector(3 downto 0);
+        EccInj_Valid  : in    std_logic_vector(3 downto 0)   := (others => '0');
+        EccInj_Double : in    std_logic                      := '0';
+        EccInj_Data   : in    std_logic                      := '0'
     );
 end entity;
 
@@ -152,6 +161,13 @@ architecture rtl of odma_mm2s is
     signal XferInjFlip  : std_logic_vector(eccCodewordWidth(XferWidth_c) - 1 downto 0);
     signal RespInjFlip  : std_logic_vector(eccCodewordWidth(RespWidth_c) - 1 downto 0);
 
+    -- Command gate of the control stream (architecture section 9.2)
+    signal CmdGate   : std_logic;
+    signal CmdValid  : std_logic;
+    signal CmdReady  : std_logic;
+    signal CntrlRoom : std_logic;
+    signal CntrlPush : std_logic;
+
 begin
 
     -- *** Assertions ***
@@ -162,6 +178,13 @@ begin
                BufferBeats_g, MemWidth_g, StreamWidth_g, BurstBeats_g, BufferBeats_g, ReadBursts_g)
         severity failure;
 
+    -- *** Command gate: a command with the start of packet passes only while the control buffer has space; the
+    -- handshake of the channel is that of MM-1 (MM-CS-03) ***
+    CmdGate   <= '1' when not Control_g or Cmd_Sof = '0' or CntrlRoom = '1' else '0';
+    CmdValid  <= Cmd_Valid and CmdGate;
+    Cmd_Ready <= CmdReady and CmdGate;
+    CntrlPush <= Cmd_Valid and CmdReady and CmdGate and Cmd_Sof;
+
     -- *** Read command (MM-1) ***
     i_command : entity work.odma_mm2s_command
         generic map (
@@ -171,8 +194,8 @@ begin
         port map (
             Clk          => Clk,
             Rst          => Rst,
-            Cmd_Valid    => Cmd_Valid,
-            Cmd_Ready    => Cmd_Ready,
+            Cmd_Valid    => CmdValid,
+            Cmd_Ready    => CmdReady,
             Cmd_Addr     => Cmd_Addr,
             Cmd_Length   => Cmd_Length,
             Cmd_Eof      => Cmd_Eof,
@@ -345,6 +368,42 @@ begin
     Ecc_Ded(1) <= Xfer_OutDed and Xfer_OutValid and Xfer_OutReady;
     Ecc_Sec(2) <= Resp_OutSec and Resp_OutValid and Resp_OutReady;
     Ecc_Ded(2) <= Resp_OutDed and Resp_OutValid and Resp_OutReady;
+
+    -- *** Control stream (MM-3, phase c) ***
+    g_control : if Control_g generate
+
+        i_control : entity work.odma_mm2s_control
+            port map (
+                Clk           => Clk,
+                Rst           => Rst,
+                Drain         => Drain,
+                Push          => CntrlPush,
+                Push_App      => Cmd_App,
+                Room          => CntrlRoom,
+                M_Cntrl_Data  => M_Cntrl_Data,
+                M_Cntrl_Keep  => M_Cntrl_Keep,
+                M_Cntrl_Last  => M_Cntrl_Last,
+                M_Cntrl_Valid => M_Cntrl_Valid,
+                M_Cntrl_Ready => M_Cntrl_Ready,
+                Ecc_Sec       => Ecc_Sec(3),
+                Ecc_Ded       => Ecc_Ded(3),
+                EccInj_Valid  => EccInj_Valid(3),
+                EccInj_Double => EccInj_Double,
+                EccInj_Data   => EccInj_Data
+            );
+
+    end generate;
+
+    -- Without the control stream its port keeps idle values (MM-CS-07)
+    g_no_control : if not Control_g generate
+        CntrlRoom     <= '0';
+        M_Cntrl_Data  <= (others => '0');
+        M_Cntrl_Keep  <= (others => '0');
+        M_Cntrl_Last  <= '0';
+        M_Cntrl_Valid <= '0';
+        Ecc_Sec(3)    <= '0';
+        Ecc_Ded(3)    <= '0';
+    end generate;
 
     -- *** Stopped: no command in progress, both buffers empty. A transfer entry with a read is popped only after
     -- the response of the read, so an empty transfer buffer also means that no read is outstanding. With Join_g

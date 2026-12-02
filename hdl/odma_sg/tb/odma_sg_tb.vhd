@@ -41,7 +41,9 @@ entity odma_sg_tb is
         AddrWidth_g   : positive := 32;
         LengthWidth_g : positive := 14;
         IncludeMm2s_g : boolean  := true;
-        IncludeS2mm_g : boolean  := true
+        IncludeS2mm_g : boolean  := true;
+        App_g         : boolean  := false;
+        UseRxLength_g : boolean  := false
     );
 end entity;
 
@@ -69,6 +71,8 @@ architecture sim of odma_sg_tb is
     signal Rst          : std_logic                    := '1';
     signal Reg          : RegDrive_a                   := (others => RegDriveIdle_c);
     signal Cfg          : ChanCfg_a                    := (others => ChanCfgDefault_c);
+    signal Sts          : StsCfg_r                     := StsCfgDefault_c;
+    signal AppObs       : AppObs_r;
     signal EccInjValid  : std_logic_vector(3 downto 0) := (others => '0');
     signal EccInjDouble : std_logic                    := '0';
     signal EccInjData   : std_logic                    := '0';
@@ -139,6 +143,46 @@ architecture sim of odma_sg_tb is
         return b;
     end function;
 
+    -- Beats of a fetch and of a status write of channel ch (SG-AP-01, SG-AP-02)
+    function fetchBeats (ch : natural) return positive is
+    begin
+        if App_g and ch = Mm2s_c then
+            return 13;
+        end if;
+        return 8;
+    end function;
+
+    function updBeats (ch : natural) return positive is
+    begin
+        if App_g and ch = S2mm_c then
+            return 6;
+        end if;
+        return 1;
+    end function;
+
+    -- APP0 to APP4 of status packet n of a test: words that differ per packet and per word
+    function stsOf (n : natural) return App_t is
+        variable A_v : App_t;
+    begin
+
+        for i in 0 to 4 loop
+            A_v(32 * i + 31 downto 32 * i) := std_logic_vector(to_unsigned(16#600D# + n, 16)) &
+                                              std_logic_vector(to_unsigned(16 * n + i, 16));
+        end loop;
+
+        return A_v;
+    end function;
+
+    -- A status packet with the receive length len in the low LengthWidth_g bits of APP4 (SG-AP-04)
+    function withLen (
+        app : App_t;
+        len : natural) return App_t is
+        variable A_v : App_t := app;
+    begin
+        A_v(127 + LengthWidth_g downto 128) := std_logic_vector(to_unsigned(len mod 2 ** LengthWidth_g, LengthWidth_g));
+        return A_v;
+    end function;
+
     -- Status word expected after a result (PG021 Tables 31 and 38, interpretations SGI-02 and I13)
     function statusExp (
         ch    : natural;
@@ -177,13 +221,17 @@ begin
             AddrWidth_g   => AddrWidth_g,
             LengthWidth_g => LengthWidth_g,
             IncludeMm2s_g => IncludeMm2s_g,
-            IncludeS2mm_g => IncludeS2mm_g
+            IncludeS2mm_g => IncludeS2mm_g,
+            App_g         => App_g,
+            UseRxLength_g => UseRxLength_g
         )
         port map (
             Clk          => Clk,
             Rst          => Rst,
             Reg          => Reg,
             Cfg          => Cfg,
+            Sts          => Sts,
+            AppObs       => AppObs,
             EccInjValid  => EccInjValid,
             EccInjDouble => EccInjDouble,
             EccInjData   => EccInjData,
@@ -229,6 +277,13 @@ begin
         variable ExpErr_v  : std_logic_vector(1 downto 0);
         variable Cyc_v     : natural;
         variable Ev_v      : natural;
+        variable StsBase_v : natural;
+        variable App_v     : App_t;
+        variable Sum_v     : natural;
+        variable SofX_v    : std_logic;
+        variable Bytes_v   : natural;
+        variable SofR_v    : std_logic;
+        variable EofR_v    : std_logic;
 
         -- Random test: descriptors prepared and checked, packets, expected status words
         type Status_a is array (0 to Total_c - 1) of Word_t;
@@ -238,6 +293,7 @@ begin
         variable Checked_v  : natural;
         variable Pkts_v     : natural;
         variable PktOpen_v  : boolean;
+        variable PktLen_v   : natural;
 
         procedure cycles (n : natural) is
         begin
@@ -370,13 +426,21 @@ begin
             variable Eof_v   : std_logic;
             variable Bytes_v : natural;
         begin
-            I_v                := k mod MaxDesc_c;
+            I_v              := k mod MaxDesc_c;
             uniform(Seed1_v, Seed2_v, Rand_v);
-            D_v(ch)(I_v).Nxt   := (I_v + 1) mod MaxDesc_c;
-            D_v(ch)(I_v).Len   := 1 + integer(Rand_v * real(minimum(2 ** LengthWidth_g - 2, 3000)));
+            D_v(ch)(I_v).Nxt := (I_v + 1) mod MaxDesc_c;
+            D_v(ch)(I_v).Len := 1 + integer(Rand_v * real(minimum(2 ** LengthWidth_g - 2, 3000)));
             uniform(Seed1_v, Seed2_v, Rand_v);
-            Eof_v              := '1' when Rand_v < 0.5 or k = Total_c - 1 else '0';
-            Sof_v              := '0' when PktOpen_v else '1';
+            Eof_v            := '1' when Rand_v < 0.5 or k = Total_c - 1 else '0';
+            Sof_v            := '0' when PktOpen_v else '1';
+            if Sof_v = '1' then
+                PktLen_v := 0;
+            end if;
+            -- With the check of the receive length an S2MM packet is at most 2**LengthWidth_g - 1 bytes, the longest
+            -- length of APP4 (SG-AP-04): the packet ends where a further full buffer would leave no byte for its end
+            if ch = S2mm_c and UseRxLength_g and PktLen_v + D_v(ch)(I_v).Len > 2 ** LengthWidth_g - 2 then
+                Eof_v := '1';
+            end if;
             D_v(ch)(I_v).Sof   := Sof_v;
             D_v(ch)(I_v).Eof   := Eof_v;
             D_v(ch)(I_v).Cmplt := '0';
@@ -386,11 +450,15 @@ begin
                 if Eof_v = '1' then
                     uniform(Seed1_v, Seed2_v, Rand_v);
                     Bytes_v := 1 + integer(Rand_v * real(D_v(ch)(I_v).Len - 1));
+                    if UseRxLength_g then
+                        Bytes_v := minimum(Bytes_v, 2 ** LengthWidth_g - 1 - PktLen_v);
+                    end if;
                 end if;
                 Cfg(ch).Results(CmdBase_v(ch) + k) <= (true, Bytes_v, Sof_v, Eof_v, ErrNone_c);
             end if;
             ExpSt_v(k) := statusExp(ch, Bytes_v, Sof_v, Eof_v, ErrNone_c);
             PktOpen_v  := Eof_v = '0';
+            PktLen_v   := PktLen_v + Bytes_v;
             if Eof_v = '1' then
                 Pkts_v := Pkts_v + 1;
             end if;
@@ -412,13 +480,29 @@ begin
             i       : natural;
             written : boolean;
             exp     : Word_t;
-            msg     : string) is
+            msg     : string;
+            app     : App_t := StsDefault_c) is
             variable A_v : Addr_t;
+            variable P_v : App_t;
+            variable W_v : Word_t;
         begin
             A_v := descAddr(ch, i);
+            -- With App_g the status write of an S2MM descriptor writes APP0 to APP4: the status packet with RXEOF, else
+            -- 0 (SG-AP-02)
+            P_v := app when exp(26) = '1' else (others => '0');
+            -- The receive length of a default status packet is the length of its packet, checked by the engine with
+            -- UseRxLength_g: not compared here
+            if app = StsDefault_c and exp(26) = '1' then
+                W_v                                 := rdWord(std_logic_vector(unsigned(A_v) + 48));
+                P_v(127 + LengthWidth_g downto 128) := W_v(LengthWidth_g - 1 downto 0);
+            end if;
 
             for w in 0 to 15 loop
-                if w = 7 and written then
+                if w >= 8 and w <= 12 and written and App_g and ch = S2mm_c then
+                    check_value(rdWord(std_logic_vector(unsigned(A_v) + 4 * w)), P_v(32 * w - 225 downto 32 * w - 256),
+                                ERROR, msg & ": APP" & to_string(w - 8) & " of descriptor " & to_string(i),
+                                C_TB_SCOPE_DEFAULT, HEX);
+                elsif w = 7 and written then
                     check_value(rdWord(std_logic_vector(unsigned(A_v) + 28)), exp, ERROR,
                                 msg & ": status of descriptor " & to_string(i), C_TB_SCOPE_DEFAULT, HEX);
                 else
@@ -458,7 +542,8 @@ begin
         begin
             check_value(Obs.Ars(ArBase_v + k).Addr, descAddr(ch, i), ERROR, msg & ": address of fetch " & to_string(k),
                         C_TB_SCOPE_DEFAULT, HEX);
-            check_value(Obs.Ars(ArBase_v + k).Len, 8, ERROR, msg & ": one burst of 8 beats");
+            check_value(Obs.Ars(ArBase_v + k).Len, fetchBeats(ch), ERROR,
+                        msg & ": one burst of " & to_string(fetchBeats(ch)) & " beats");
             check_value(Obs.Ars(ArBase_v + k).Size, std_logic_vector'("010"), ERROR, msg & ": 4 bytes per beat");
             check_value(Obs.Ars(ArBase_v + k).Burst, std_logic_vector'("01"), ERROR, msg & ": INCR burst");
             check_value(Obs.Ars(ArBase_v + k).Lock, '0', ERROR, msg & ": ArLock");
@@ -580,6 +665,7 @@ begin
             wait until rising_edge(Clk);
             Reg       <= (others => RegDriveIdle_c);
             Cfg       <= (others => ChanCfgDefault_c);
+            Sts       <= StsCfgDefault_c;
             Rst       <= '1';
             cycles(5);
             Rst       <= '0';
@@ -595,6 +681,8 @@ begin
             ResBase_v := Obs.ResCount;
             PktBase_v := Obs.PktCount;
             ErrBase_v := Obs.ErrCount;
+            Sts.Base  <= Obs.StsCount;
+            StsBase_v := Obs.StsCount;
         end procedure;
 
         -- Pulse of the error injection into buffer idx
@@ -669,20 +757,31 @@ begin
                         tail(ch, descAddr(ch, 3));
                         waitIdle(ch, "status update");
                         check_value(Obs.AwCount - AwBase_v, 4, ERROR, "one status write per descriptor");
-                        check_value(Obs.WCount - WBase_v, 4, ERROR, "one beat per status write");
+                        check_value(Obs.WCount - WBase_v, 4 * updBeats(ch), ERROR, "beats of the status writes");
 
                         for i in 0 to 3 loop
                             K_v := AwBase_v + i;
                             check_value(Obs.Aws(K_v).Addr, std_logic_vector(unsigned(descAddr(ch, i)) + 16#1C#), ERROR,
                                         "status write at offset 0x1C", C_TB_SCOPE_DEFAULT, HEX);
-                            check_value(Obs.Aws(K_v).Len, 1, ERROR, "one beat");
+                            check_value(Obs.Aws(K_v).Len, updBeats(ch), ERROR, "beats of the status write");
                             check_value(Obs.Aws(K_v).Size, std_logic_vector'("010"), ERROR, "4 bytes");
                             check_value(Obs.Aws(K_v).Burst, std_logic_vector'("01"), ERROR, "INCR burst");
                             check_value(Obs.Aws(K_v).Lock, '0', ERROR, "AwLock");
                             check_value(Obs.Aws(K_v).Cache, std_logic_vector'("0011"), ERROR, "AwCache");
                             check_value(Obs.Aws(K_v).Prot, std_logic_vector'("000"), ERROR, "AwProt");
-                            check_value(Obs.Ws(WBase_v + i).Strb, std_logic_vector'("1111"), ERROR, "all strobes");
-                            check_value(Obs.Ws(WBase_v + i).Last, '1', ERROR, "WLast");
+
+                            for j in 0 to updBeats(ch) - 1 loop
+                                N_v := WBase_v + i * updBeats(ch) + j;
+                                check_value(Obs.Ws(N_v).Strb, std_logic_vector'("1111"), ERROR, "all strobes");
+                                if j = updBeats(ch) - 1 then
+                                    check_value(Obs.Ws(N_v).Last, '1', ERROR, "WLast on the last beat");
+                                else
+                                    check_value(Obs.Ws(N_v).Last, '0', ERROR, "no WLast before the last beat");
+                                end if;
+                                check_value(Obs.Ws(N_v).Addr, std_logic_vector(unsigned(descAddr(ch, i)) + 16#1C# + 4 * j),
+                                            ERROR, "address of the beat", C_TB_SCOPE_DEFAULT, HEX);
+                            end loop;
+
                         end loop;
 
                         if ch = Mm2s_c then
@@ -865,8 +964,12 @@ begin
                         Mem_v.setLatency(MemSg_c, 50);
                         chain(ch, 6);
 
-                        -- Packets of one, two and three descriptors: the ends at D0, D2 and D5
+                        -- Packets of one, two and three descriptors: the ends at D0, D2 and D5; with the check of the
+                        -- receive length each packet within 2**LengthWidth_g - 1 bytes (SG-AP-04)
                         for i in 0 to 5 loop
+                            if ch = S2mm_c and UseRxLength_g then
+                                D_v(ch)(i).Len := minimum(D_v(ch)(i).Len, (2 ** LengthWidth_g - 1) / 3);
+                            end if;
                             D_v(ch)(i).Sof := '1' when i = 0 or i = 1 or i = 3 else '0';
                             D_v(ch)(i).Eof := '1' when i = 0 or i = 2 or i = 5 else '0';
                             writeDesc(ch, i, true);
@@ -1429,17 +1532,17 @@ begin
                     end if;
                 end loop;
 
-                -- Stale: D1 has its Complete bit set, and Drain rises 0 to 40 clock cycles after the handshake of its
-                -- fetch (memory latency 20 clock cycles), before its data, while it enters the buffer and after it has
-                -- reached the head. A stale descriptor at the head before the drain gives its event (SGIntErr, CURDESC
-                -- at it, SG-FE-05); its data during the drain is discarded, and at the head during the drain it gives
-                -- no event (CURDESC at the issued D0). Both outcomes occur in the sweep; never a command after D0, a
-                -- status write or a descriptor written
+                -- Stale: D1 has its Complete bit set, and Drain rises 0 to 50 clock cycles after the handshake of its
+                -- fetch (memory latency 20 clock cycles, fetches of 8 or, with the user application fields, 13 words),
+                -- before its data, while it enters the buffer and after it has reached the head. A stale descriptor at
+                -- the head before the drain gives its event (SGIntErr, CURDESC at it, SG-FE-05); its data during the
+                -- drain is discarded, and at the head during the drain it gives no event (CURDESC at the issued D0).
+                -- Both outcomes occur in the sweep; never a command after D0, a status write or a descriptor written
                 for ch in 0 to 1 loop
                     if Incl_c(ch) then
                         K_v := 0;
 
-                        for d in 0 to 40 loop
+                        for d in 0 to 50 loop
                             resetAll;
                             chain(ch, 4);
                             D_v(ch)(1).Cmplt := '1';
@@ -1482,8 +1585,8 @@ begin
 
                         end loop;
 
-                        log(ID_SEQUENCER, "stale sweep: event in " & to_string(K_v) & " of 41 drain times");
-                        check_value(K_v > 0 and K_v < 41, ERROR, "stale sweep: drain times before and after the event");
+                        log(ID_SEQUENCER, "stale sweep: event in " & to_string(K_v) & " of 51 drain times");
+                        check_value(K_v > 0 and K_v < 51, ERROR, "stale sweep: drain times before and after the event");
                     end if;
                 end loop;
 
@@ -1633,6 +1736,7 @@ begin
                         Checked_v        := 0;
                         Pkts_v           := 0;
                         PktOpen_v        := false;
+                        PktLen_v         := 0;
 
                         -- Software model: the ring of 16 descriptors is prepared ahead of the tail, every completed
                         -- descriptor is checked and prepared again with new values before the tail moves over it
@@ -1754,6 +1858,288 @@ begin
                         end loop;
 
                     end if;
+                end loop;
+
+            elsif run("test_app_fetch") then
+                log(ID_LOG_HDR, "TC-SG-20 fetch of the user application fields");
+
+                for ch in 0 to 1 loop
+                    if Incl_c(ch) then
+
+                        for n in 0 to 1 loop
+                            -- Chains of three and of 12 descriptors; their APP words are the words of odmaMemByte at their
+                            -- addresses, different in every descriptor
+                            K_v := 3 when n = 0 else 12;
+                            resetAll;
+                            chain(ch, K_v, 2);
+                            start(ch, descAddr(ch, 0));
+                            tail(ch, descAddr(ch, K_v - 1));
+                            waitIdle(ch, "chain of " & to_string(K_v));
+                            waitCmds(ch, K_v, "chain of " & to_string(K_v));
+                            check_value(Obs.ArCount - ArBase_v, K_v, ERROR, "one fetch per descriptor");
+
+                            for i in 0 to K_v - 1 loop
+                                checkFetch(i, ch, i, "chain of " & to_string(K_v));
+                                checkCmd(ch, i, i, "chain of " & to_string(K_v));
+                                if ch = Mm2s_c then
+                                    -- The command carries APP0 to APP4 of its descriptor with App_g (SG-AP-01), else 0
+                                    App_v := (others => '0');
+                                    if App_g then
+                                        App_v := Img_v(ch)(i)(12) & Img_v(ch)(i)(11) & Img_v(ch)(i)(10) &
+                                                 Img_v(ch)(i)(9) & Img_v(ch)(i)(8);
+                                    end if;
+                                    check_value(AppObs.Cmds(CmdBase_v(ch) + i), App_v, ERROR,
+                                                "APP0 to APP4 of command " & to_string(i), C_TB_SCOPE_DEFAULT, HEX);
+                                end if;
+                            end loop;
+
+                        end loop;
+
+                    end if;
+                end loop;
+
+            elsif run("test_app_status") then
+                log(ID_LOG_HDR, "TC-SG-21 status writes with the user application fields");
+
+                for ch in 0 to 1 loop
+                    if Incl_c(ch) then
+                        resetAll;
+                        chain(ch, 6, 2);
+                        if ch = S2mm_c then
+                            -- Short middle buffers, so that the packet of D1 to D3 stays within the length width
+                            D_v(ch)(1).Len := minimum(50, 2 ** LengthWidth_g - 1);
+                            D_v(ch)(2).Len := minimum(60, 2 ** LengthWidth_g - 1);
+                            writeDesc(ch, 1, true);
+                            writeDesc(ch, 2, true);
+                            -- Packets: D0; D1 to D3; D4 without bytes; D5. RXSOF and RXEOF of the control word set in D1, D3
+                            -- and D5, which has no effect (SG-AP-06)
+                            Cfg(ch).Results(CmdBase_v(ch) + 0) <= (true, 33, '1', '1', ErrNone_c);
+                            Cfg(ch).Results(CmdBase_v(ch) + 1) <= (true, D_v(ch)(1).Len, '1', '0', ErrNone_c);
+                            Cfg(ch).Results(CmdBase_v(ch) + 2) <= (true, D_v(ch)(2).Len, '0', '0', ErrNone_c);
+                            Cfg(ch).Results(CmdBase_v(ch) + 3) <= (true, 7, '0', '1', ErrNone_c);
+                            Cfg(ch).Results(CmdBase_v(ch) + 4) <= (true, 0, '1', '1', ErrNone_c);
+                            Cfg(ch).Results(CmdBase_v(ch) + 5) <= (true, 1, '1', '1', ErrNone_c);
+
+                            for i in 1 to 5 loop
+                                if i mod 2 = 1 then
+                                    Img_v(ch)(i)(6)(27 downto 26) := "11";
+                                    wrWord(std_logic_vector(unsigned(descAddr(ch, i)) + 16#18#), Img_v(ch)(i)(6));
+                                end if;
+                            end loop;
+
+                            -- Four status packets that differ per packet; with UseRxLength_g APP4 carries the length of
+                            -- the packet
+                            Sts.Count   <= 4;
+                            Sts.Apps(0) <= withLen(stsOf(0), 33);
+                            Sts.Apps(1) <= withLen(stsOf(1), D_v(ch)(1).Len + D_v(ch)(2).Len + 7);
+                            Sts.Apps(2) <= withLen(stsOf(2), 0);
+                            Sts.Apps(3) <= withLen(stsOf(3), 1);
+
+                        end if;
+                        start(ch, descAddr(ch, 0));
+                        tail(ch, descAddr(ch, 5));
+                        waitIdle(ch, "status writes");
+                        check_value(Obs.AwCount - AwBase_v, 6, ERROR, "one status write per descriptor");
+                        check_value(Obs.WCount - WBase_v, 6 * updBeats(ch), ERROR, "beats of the status writes");
+
+                        for i in 0 to 5 loop
+                            check_value(Obs.Aws(AwBase_v + i).Len, updBeats(ch), ERROR, "beats of status write " &
+                                        to_string(i));
+                        end loop;
+
+                        if ch = Mm2s_c then
+
+                            for i in 0 to 5 loop
+                                checkDesc(ch, i, true, statusExp(ch, D_v(ch)(i).Len, '0', '0', ErrNone_c), "MM2S status");
+                            end loop;
+
+                        else
+                            -- The status packets in the order of the packets: one taken per descriptor with RXEOF
+                            N_v := 4 when App_g else 0;
+                            check_value(Obs.StsCount - StsBase_v, N_v, ERROR, "status packets taken");
+                            checkDesc(ch, 0, true, statusExp(ch, 33, '1', '1', ErrNone_c), "D0", withLen(stsOf(0), 33));
+                            checkDesc(ch, 1, true, statusExp(ch, D_v(ch)(1).Len, '1', '0', ErrNone_c), "D1");
+                            checkDesc(ch, 2, true, statusExp(ch, D_v(ch)(2).Len, '0', '0', ErrNone_c), "D2");
+                            checkDesc(ch, 3, true, statusExp(ch, 7, '0', '1', ErrNone_c), "D3",
+                                      withLen(stsOf(1), D_v(ch)(1).Len + D_v(ch)(2).Len + 7));
+                            checkDesc(ch, 4, true, statusExp(ch, 0, '1', '1', ErrNone_c), "D4 without bytes",
+                                      withLen(stsOf(2), 0));
+                            checkDesc(ch, 5, true, statusExp(ch, 1, '1', '1', ErrNone_c), "D5", withLen(stsOf(3), 1));
+                        end if;
+                    end if;
+                end loop;
+
+            elsif run("test_app_wait") then
+                log(ID_LOG_HDR, "TC-SG-22 the status write of the descriptor with RXEOF waits for its status packet");
+                -- Part 1: the second packet's status packet comes 500 clock cycles late
+                resetAll;
+                chain(S2mm_c, 3);
+                Sts.Free <= 1;
+                Sts.Hold <= '1';
+                start(S2mm_c, descAddr(S2mm_c, 0));
+                tail(S2mm_c, descAddr(S2mm_c, 2));
+                waitRes(S2mm_c, 1, "first packet");
+                waitWrites(1, "status of the first packet");
+                waitRes(S2mm_c, 2, "second packet");
+                N_v      := Obs.PktCount(S2mm_c);
+                cycles(500);
+                check_value(Obs.AwCount - AwBase_v, 1, ERROR, "no status write while the status packet is missing");
+                check_value(Obs.PktCount(S2mm_c), N_v, ERROR, "no packet event while the status packet is missing");
+                check_value(Obs.ResCount(S2mm_c) - ResBase_v(S2mm_c), 2, ERROR, "the next result waits");
+                Sts.Hold <= '0';
+                waitIdle(S2mm_c, "after the status packet");
+                check_value(Obs.StsCount - StsBase_v, 3, ERROR, "three status packets taken");
+
+                for i in 0 to 2 loop
+                    checkDesc(S2mm_c, i, true, statusExp(S2mm_c, D_v(S2mm_c)(i).Len, '1', '1', ErrNone_c), "late status");
+                end loop;
+
+                -- Part 2: a halt waits for the status packet of the descriptor with RXEOF; the results come 2000
+                -- clock cycles after their commands, so that the halt ends the command of D1 before its result
+                resetAll;
+                chain(S2mm_c, 3);
+                Cfg(S2mm_c).ResDelay <= 2000;
+                Sts.Hold             <= '1';
+                start(S2mm_c, descAddr(S2mm_c, 0));
+                tail(S2mm_c, descAddr(S2mm_c, 2));
+                waitRes(S2mm_c, 1, "packet before the halt");
+                cycles(20);
+                Reg(S2mm_c).Run      <= '0';
+                cycles(300);
+                check_value(Obs.Stopped(S2mm_c), '0', ERROR, "not stopped while the status packet is missing");
+                check_value(Obs.AwCount - AwBase_v, 0, ERROR, "no status write before the status packet");
+                Sts.Hold             <= '0';
+                waitStopped(S2mm_c, "halt after the status packet");
+                check_value(Obs.AwCount - AwBase_v, 1, ERROR, "the status write of the packet before the halt");
+                checkDesc(S2mm_c, 0, true, statusExp(S2mm_c, D_v(S2mm_c)(0).Len, '1', '1', ErrNone_c), "halt");
+                -- Part 3: a drain ends the wait without a status write and without a status packet
+                resetAll;
+                chain(S2mm_c, 3);
+                Sts.Hold          <= '1';
+                start(S2mm_c, descAddr(S2mm_c, 0));
+                tail(S2mm_c, descAddr(S2mm_c, 2));
+                waitRes(S2mm_c, 1, "packet before the drain");
+                cycles(20);
+                Reg(S2mm_c).Drain <= '1';
+                waitStopped(S2mm_c, "drain");
+                Sts.Hold          <= '0';
+                cycles(50);
+                check_value(Obs.AwCount - AwBase_v, 0, ERROR, "no status write during the drain");
+                check_value(Obs.StsCount - StsBase_v, 0, ERROR, "no status packet taken during the drain");
+                checkDesc(S2mm_c, 0, false, (others => '0'), "drain");
+
+            elsif run("test_rxlength") then
+                log(ID_LOG_HDR, "TC-SG-23 the receive length of APP4 against the bytes of the packet");
+
+                -- Cases: 0 one buffer, length equal; 1 two buffers, equal; 2 one less; 3 one more; 4 zero; 5 two full
+                -- buffers above 2**LengthWidth_g - 1 with the length modulo 2**LengthWidth_g; 6 three full buffers, whose
+                -- sum is above 2**(LengthWidth_g + 1) - 1 and saturates the count of the engine, the length modulo
+                -- 2**LengthWidth_g; 7 two buffers, equal, the status packet offered from the start and the results 500
+                -- clock cycles after their commands (interpretation I20)
+                for c in 0 to 7 loop
+                    resetAll;
+                    -- Three descriptors after the last one of the packet: a mismatch must stop the engine before them
+                    chain(S2mm_c, 6);
+                    N_v := minimum(200, 2 ** LengthWidth_g - 1);
+
+                    -- The descriptor with RXEOF: D0 (cases 0, 2 to 4), D1 (cases 1, 5, 7) or D2 (case 6)
+                    case c is
+                        when 1 | 5 | 7 => K_v := 1;
+                        when 6 => K_v := 2;
+                        when others => K_v := 0;
+                    end case;
+
+                    if c = 5 or c = 6 then
+
+                        for d in 0 to K_v loop
+                            D_v(S2mm_c)(d).Len := 2 ** LengthWidth_g - 1;
+                            writeDesc(S2mm_c, d, true);
+                        end loop;
+
+                    elsif c = 1 or c = 7 then
+                        -- A packet of two buffers within the length width
+                        D_v(S2mm_c)(0).Len := minimum(100, 2 ** LengthWidth_g - 1);
+                        D_v(S2mm_c)(1).Len := minimum(80, 2 ** LengthWidth_g - 1);
+                        writeDesc(S2mm_c, 0, true);
+                        writeDesc(S2mm_c, 1, true);
+                    end if;
+                    if c = 7 then
+                        Cfg(S2mm_c).ResDelay <= 500;
+                    end if;
+                    -- The results of the packet: the buffers before the last full, the last up to N_v bytes (cases 0 to
+                    -- 4 and 7) or full (cases 5 and 6)
+                    Sum_v := 0;
+
+                    for d in 0 to K_v loop
+                        Bytes_v := D_v(S2mm_c)(d).Len;
+                        if d = K_v and c /= 5 and c /= 6 then
+                            Bytes_v := minimum(N_v, Bytes_v);
+                        end if;
+                        SofR_v                                     := '1' when d = 0 else '0';
+                        EofR_v                                     := '1' when d = K_v else '0';
+                        Cfg(S2mm_c).Results(CmdBase_v(S2mm_c) + d) <= (true, Bytes_v, SofR_v, EofR_v, ErrNone_c);
+                        Sum_v                                      := Sum_v + Bytes_v;
+                    end loop;
+
+                    -- APP4: the length in the low bits, ones above (not compared)
+                    App_v                                 := stsOf(c);
+                    App_v(159 downto 128 + LengthWidth_g) := (others => '1');
+
+                    -- The receive length: equal, one less, one more, 0, modulo the length width
+                    case c is
+                        when 2 => N_v := Sum_v - 1;
+                        when 3 => N_v := Sum_v + 1;
+                        when 4 => N_v := 0;
+                        when others => N_v := Sum_v;
+                    end case;
+
+                    Ok_v  := c <= 1 or c = 7;
+                    App_v := withLen(App_v, N_v);
+
+                    Sts.Count   <= 1;
+                    Sts.Apps(0) <= App_v;
+                    SofX_v      := '1' when K_v = 0 else '0';
+                    -- Without UseRxLength_g every case completes
+                    Ok_v := Ok_v or not UseRxLength_g;
+                    -- The tail at the descriptor with RXEOF when the packet completes, three descriptors later when the
+                    -- receive length does not match
+                    start(S2mm_c, descAddr(S2mm_c, 0));
+                    if Ok_v then
+                        tail(S2mm_c, descAddr(S2mm_c, K_v));
+                    else
+                        tail(S2mm_c, descAddr(S2mm_c, K_v + 3));
+                    end if;
+                    if c = 7 then
+                        -- The status packet waits until the result of the descriptor with RXEOF
+                        cycles(400);
+                        check_value(Obs.StsCount - StsBase_v, 0, ERROR, "no status packet taken before the results");
+                        check_value(Obs.BCount - BBase_v, 0, ERROR, "no status write before the results");
+                    end if;
+                    if Ok_v then
+                        waitIdle(S2mm_c, "case " & to_string(c));
+                        check_value(Obs.ErrCount(S2mm_c) - ErrBase_v(S2mm_c), 0, ERROR, "no error, case " & to_string(c));
+                        check_value(Obs.StsCount - StsBase_v, 1, ERROR, "one status packet taken, case " & to_string(c));
+                        Exp_v := statusExp(S2mm_c, Bytes_v, SofX_v, '1', ErrNone_c);
+                    else
+                        waitErrs(S2mm_c, 1, "case " & to_string(c));
+                        check_value(Obs.Errs(S2mm_c)(ErrBase_v(S2mm_c)).Xfer, ErrInt_c, ERROR,
+                                    "internal error, case " & to_string(c));
+                        check_value(Obs.Errs(S2mm_c)(ErrBase_v(S2mm_c)).Sg, ErrNone_c, ERROR,
+                                    "no engine error, case " & to_string(c));
+                        -- The error follows the status write of the descriptor with RXEOF
+                        check_value(Obs.BCount - BBase_v, 1 + K_v, ERROR, "status writes before the error");
+                        Exp_v           := statusExp(S2mm_c, Bytes_v, SofX_v, '1', ErrNone_c);
+                        Exp_v(28)       := '1';
+                        Exp_v(31)       := '0';
+                        Reg(S2mm_c).Run <= '0';
+                        waitStopped(S2mm_c, "case " & to_string(c));
+                        -- The descriptor after the packet may have been issued before the status packet arrived
+                        check_value(Obs.CmdCount(S2mm_c) - CmdBase_v(S2mm_c) <= 2 + K_v, ERROR,
+                                    "no command after the error, case " & to_string(c));
+                        check_value(Obs.CurPtr(S2mm_c), descAddr(S2mm_c, K_v), ERROR, "CURDESC at the descriptor",
+                                    C_TB_SCOPE_DEFAULT, HEX);
+                    end if;
+                    checkDesc(S2mm_c, K_v, true, Exp_v, "case " & to_string(c), App_v);
                 end loop;
 
             end if;

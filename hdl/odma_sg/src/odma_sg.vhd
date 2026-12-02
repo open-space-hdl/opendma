@@ -29,7 +29,10 @@ entity odma_sg is
         IncludeMm2s_g : boolean                 := true;
         IncludeS2mm_g : boolean                 := true;
         AddrWidth_g   : positive range 32 to 64 := 32;
-        LengthWidth_g : positive range 8 to 26  := 14
+        LengthWidth_g : positive range 8 to 26  := 14;
+        -- Phase c: the user application fields of the control and status streams, the check of the receive length
+        App_g         : boolean                 := false;
+        UseRxLength_g : boolean                 := false
     );
     port (
         -- Control Signals
@@ -58,6 +61,7 @@ entity odma_sg is
         Mm2sCmd_Sof     : out   std_logic;
         Mm2sCmd_Eof     : out   std_logic;
         Mm2sCmd_Keyhole : out   std_logic;
+        Mm2sCmd_App     : out   std_logic_vector(159 downto 0);
         Mm2sRes_Valid   : in    std_logic                                    := '0';
         Mm2sRes_Ready   : out   std_logic;
         Mm2sRes_Bytes   : in    std_logic_vector(LengthWidth_g - 1 downto 0) := (others => '0');
@@ -90,6 +94,10 @@ entity odma_sg is
         S2mmRes_Sof     : in    std_logic                                    := '0';
         S2mmRes_Eof     : in    std_logic                                    := '0';
         S2mmRes_Err     : in    XferErr_t                                    := ErrNone_c;
+        -- Status packets of the S2MM channel (phase c)
+        S2mmSts_Valid   : in    std_logic                                    := '0';
+        S2mmSts_Ready   : out   std_logic;
+        S2mmSts_App     : in    std_logic_vector(159 downto 0)               := (others => '0');
         -- Descriptor port: AXI4 master, 32 data bits
         M_Axi_AwAddr    : out   std_logic_vector(AddrWidth_g - 1 downto 0);
         M_Axi_AwLen     : out   std_logic_vector(7 downto 0);
@@ -145,7 +153,7 @@ architecture rtl of odma_sg is
     signal Mm2sFetch_End       : std_logic;
     signal Mm2sUpd_Req         : std_logic;
     signal Mm2sUpd_Addr        : std_logic_vector(AddrWidth_g - 1 downto 0);
-    signal Mm2sUpd_Data        : std_logic_vector(31 downto 0);
+    signal Mm2sUpd_Data        : std_logic_vector(191 downto 0);
     signal Mm2sUpd_Ack         : std_logic;
     signal Mm2sUpd_End         : std_logic;
     signal S2mmFetch_Req       : std_logic;
@@ -155,7 +163,7 @@ architecture rtl of odma_sg is
     signal S2mmFetch_End       : std_logic;
     signal S2mmUpd_Req         : std_logic;
     signal S2mmUpd_Addr        : std_logic_vector(AddrWidth_g - 1 downto 0);
-    signal S2mmUpd_Data        : std_logic_vector(31 downto 0);
+    signal S2mmUpd_Data        : std_logic_vector(191 downto 0);
     signal S2mmUpd_Ack         : std_logic;
     signal S2mmUpd_End         : std_logic;
     signal Fetch_Word          : std_logic_vector(31 downto 0);
@@ -175,7 +183,8 @@ begin
             generic map (
                 Mm2s_g        => true,
                 AddrWidth_g   => AddrWidth_g,
-                LengthWidth_g => LengthWidth_g
+                LengthWidth_g => LengthWidth_g,
+                App_g         => App_g
             )
             port map (
                 Clk             => Clk,
@@ -201,12 +210,14 @@ begin
                 Cmd_Sof         => Mm2sCmd_Sof,
                 Cmd_Eof         => Mm2sCmd_Eof,
                 Cmd_Keyhole     => Mm2sCmd_Keyhole,
+                Cmd_App         => Mm2sCmd_App,
                 Res_Valid       => Mm2sRes_Valid,
                 Res_Ready       => Mm2sRes_Ready,
                 Res_Bytes       => Mm2sRes_Bytes,
                 Res_Sof         => '1',
                 Res_Eof         => Mm2sRes_Eof,
                 Res_Err         => Mm2sRes_Err,
+                Sts_Ready       => open,
                 Fetch_Req       => Mm2sFetch_Req,
                 Fetch_Addr      => Mm2sFetch_Addr,
                 Fetch_Ack       => Mm2sFetch_Ack,
@@ -244,6 +255,7 @@ begin
         Mm2sCmd_Sof     <= '0';
         Mm2sCmd_Eof     <= '0';
         Mm2sCmd_Keyhole <= '0';
+        Mm2sCmd_App     <= (others => '0');
         Mm2sRes_Ready   <= '0';
         Mm2sFetch_Req   <= '0';
         Mm2sFetch_Addr  <= (others => '0');
@@ -261,7 +273,9 @@ begin
             generic map (
                 Mm2s_g        => false,
                 AddrWidth_g   => AddrWidth_g,
-                LengthWidth_g => LengthWidth_g
+                LengthWidth_g => LengthWidth_g,
+                App_g         => App_g,
+                UseRxLength_g => UseRxLength_g
             )
             port map (
                 Clk             => Clk,
@@ -287,12 +301,16 @@ begin
                 Cmd_Sof         => open,
                 Cmd_Eof         => open,
                 Cmd_Keyhole     => S2mmCmd_Keyhole,
+                Cmd_App         => open,
                 Res_Valid       => S2mmRes_Valid,
                 Res_Ready       => S2mmRes_Ready,
                 Res_Bytes       => S2mmRes_Bytes,
                 Res_Sof         => S2mmRes_Sof,
                 Res_Eof         => S2mmRes_Eof,
                 Res_Err         => S2mmRes_Err,
+                Sts_Valid       => S2mmSts_Valid,
+                Sts_Ready       => S2mmSts_Ready,
+                Sts_App         => S2mmSts_App,
                 Fetch_Req       => S2mmFetch_Req,
                 Fetch_Addr      => S2mmFetch_Addr,
                 Fetch_Ack       => S2mmFetch_Ack,
@@ -328,6 +346,7 @@ begin
         S2mmCmd_Length  <= (others => '0');
         S2mmCmd_Keyhole <= '0';
         S2mmRes_Ready   <= '0';
+        S2mmSts_Ready   <= '0';
         S2mmFetch_Req   <= '0';
         S2mmFetch_Addr  <= (others => '0');
         S2mmUpd_Req     <= '0';
@@ -340,7 +359,8 @@ begin
     -- *** Descriptor port (SG-3) ***
     i_port : entity work.odma_sg_port
         generic map (
-            AddrWidth_g => AddrWidth_g
+            AddrWidth_g => AddrWidth_g,
+            App_g       => App_g
         )
         port map (
             Clk                 => Clk,

@@ -368,8 +368,9 @@ With `Status_g` (the core sets it to `IncludeSg_g` and `StsCntrlStrm_g`) the cha
 | First flag | '1' after the reset and after every output word with `Out_Last`. An output word with the flag set is the start of a status packet: words 2 to 6 (bits 191 to 32) go to the status buffer as APP0 to APP4, each word whose `Out_WordEna` bit is '0' as 0; the flag word is dropped. Output words without the flag (words 7 and later of a longer packet) are dropped (S2-SS-02, interpretation I16) |
 | Status buffer, `olo_ft_fifo_sync` | `Width_g` 160, `Depth_g` 4; `In_Valid` = converter output with the first flag, `Out_Ready` of the converter = `In_Ready` of the buffer or the first flag '0' |
 
-The port is ready while the converter can take a word: it collects the words of the next packet while the status
-buffer is full and stops with the sixth word (or `TLast`) until an entry leaves the buffer.
+The port is ready while the converter can take a word. The converter holds a complete status packet in its output
+register and collects the words of the next one, so with the status buffer full the port takes up to two more
+status packets (six in all, S2-SS-01 asks for at least four) and then waits until an entry leaves the buffer.
 
 ### 9.3 Pairing with the packets of the S2MM stream
 
@@ -384,7 +385,8 @@ S2-3 pairs the status packets with the packets of the stream port by their order
 
 - `PktStart` = a handshake at the port with `InPkt` = '0'; `Claim` = `Sts_Valid` and `Sts_Ready`.
 - When `Run` rises (`Run` = '1', `RunPrev` = '0'): `Drop` := `Drop` + `Unclaimed`, `Unclaimed` := `PktStart`.
-  Otherwise `Unclaimed` := `Unclaimed` + `PktStart` - `Claim` (S2-SS-03, interpretation I17).
+  Otherwise `Unclaimed` := `Unclaimed` + `PktStart` - `Claim`, not below 0 (S2-SS-03, interpretation I17); in the
+  core every status packet taken belongs to a packet that started, so the limit does not act there.
 - While `Drop` > 0 the head of the status buffer is popped without being offered, and `Drop` is decremented with
   each pop. `Sts_Valid` = `Out_Valid` of the buffer and `Drop` = 0.
 

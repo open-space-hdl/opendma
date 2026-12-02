@@ -31,13 +31,17 @@ entity odma_sg_th is
         AddrWidth_g   : positive;
         LengthWidth_g : positive;
         IncludeMm2s_g : boolean;
-        IncludeS2mm_g : boolean
+        IncludeS2mm_g : boolean;
+        App_g         : boolean := false;
+        UseRxLength_g : boolean := false
     );
     port (
         Clk          : out   std_logic;
         Rst          : in    std_logic;
         Reg          : in    RegDrive_a;
         Cfg          : in    ChanCfg_a;
+        Sts          : in    StsCfg_r := StsCfgDefault_c;
+        AppObs       : out   AppObs_r;
         EccInjValid  : in    std_logic_vector(3 downto 0);
         EccInjDouble : in    std_logic;
         EccInjData   : in    std_logic;
@@ -75,6 +79,13 @@ architecture sim of odma_sg_th is
     signal CmdSof     : std_logic;
     signal CmdEof     : std_logic;
     signal CmdKeyhole : std_logic_vector(0 to 1);
+    signal CmdApp     : App_t;
+    signal StsValid   : std_logic;
+    signal StsReady   : std_logic;
+    signal StsApp     : App_t;
+    -- Logs of phase c, written per event: APP words of the commands and status packets, packet lengths
+    signal AppObs_i   : AppObs_r                 := (others => (others => (others => '0')));
+    signal EofLens    : NatLog_t                 := (others => 0);
     signal ResValid   : std_logic_vector(0 to 1) := "00";
     signal ResReady   : std_logic_vector(0 to 1);
     signal ResBytes   : Len_a                    := (others => (others => '0'));
@@ -149,9 +160,10 @@ architecture sim of odma_sg_th is
 
 begin
 
-    Clk_i <= not Clk_i after ClkPeriod_c / 2;
-    Clk   <= Clk_i;
-    Obs   <= Obs_i;
+    Clk_i  <= not Clk_i after ClkPeriod_c / 2;
+    Clk    <= Clk_i;
+    Obs    <= Obs_i;
+    AppObs <= AppObs_i;
 
     g_reg : for ch in 0 to 1 generate
         CurDesc(ch) <= Reg(ch).CurDesc(AddrWidth_g - 1 downto 0);
@@ -166,7 +178,9 @@ begin
             IncludeMm2s_g => IncludeMm2s_g,
             IncludeS2mm_g => IncludeS2mm_g,
             AddrWidth_g   => AddrWidth_g,
-            LengthWidth_g => LengthWidth_g
+            LengthWidth_g => LengthWidth_g,
+            App_g         => App_g,
+            UseRxLength_g => UseRxLength_g
         )
         port map (
             Clk             => Clk_i,
@@ -192,6 +206,7 @@ begin
             Mm2sCmd_Sof     => CmdSof,
             Mm2sCmd_Eof     => CmdEof,
             Mm2sCmd_Keyhole => CmdKeyhole(Mm2s_c),
+            Mm2sCmd_App     => CmdApp,
             Mm2sRes_Valid   => ResValid(Mm2s_c),
             Mm2sRes_Ready   => ResReady(Mm2s_c),
             Mm2sRes_Bytes   => ResBytes(Mm2s_c),
@@ -222,6 +237,9 @@ begin
             S2mmRes_Sof     => ResSof,
             S2mmRes_Eof     => ResEof(S2mm_c),
             S2mmRes_Err     => ResErr(S2mm_c),
+            S2mmSts_Valid   => StsValid,
+            S2mmSts_Ready   => StsReady,
+            S2mmSts_App     => StsApp,
             M_Axi_AwAddr    => AwAddr,
             M_Axi_AwLen     => AwLen,
             M_Axi_AwSize    => AwSize,
@@ -300,6 +318,26 @@ begin
         );
 
     -----------------------------------------------------------------------------------------------
+    -- Status source of the S2MM channel (phase c)
+    -----------------------------------------------------------------------------------------------
+    StsValid <= '0' when Sts.Hold = '1' and Obs_i.StsCount >= Sts.Base + Sts.Free else '1';
+
+    p_sts_app : process (all) is
+        variable A_v : App_t;
+        variable L_v : natural;
+    begin
+        if Obs_i.StsCount >= Sts.Base and Obs_i.StsCount - Sts.Base < Sts.Count then
+            A_v := Sts.Apps(Obs_i.StsCount - Sts.Base);
+        else
+            -- The default status packet carries the length of its packet as the receive length
+            L_v                                 := EofLens(Obs_i.StsCount mod LogDepth_c) mod 2 ** LengthWidth_g;
+            A_v                                 := StsDefault_c;
+            A_v(127 + LengthWidth_g downto 128) := std_logic_vector(to_unsigned(L_v, LengthWidth_g));
+        end if;
+        StsApp <= A_v;
+    end process;
+
+    -----------------------------------------------------------------------------------------------
     -- Channel models
     -----------------------------------------------------------------------------------------------
     g_ready : for ch in 0 to 1 generate
@@ -311,12 +349,17 @@ begin
     end generate;
 
     p_model : process (Clk_i) is
-        variable O_v    : Obs_r;
-        variable N_v    : natural;
-        variable Res_v  : Result_r;
-        variable Len_v  : natural;
-        variable QCnt_v : natural;
-        variable Q_v    : Queue_t;
+        variable O_v      : Obs_r;
+        variable N_v      : natural;
+        variable Res_v    : Result_r;
+        variable Len_v    : natural;
+        variable QCnt_v   : natural;
+        variable Q_v      : Queue_t;
+        -- Write bursts completed (WLast) and the beat in the current burst
+        variable WBurst_v : natural := 0;
+        variable WBeat_v  : natural := 0;
+        -- Bytes of the S2MM packet so far
+        variable PktAcc_v : natural := 0;
     begin
         if rising_edge(Clk_i) then
             O_v := Obs_i;
@@ -334,6 +377,18 @@ begin
                 if ResValid(ch) = '1' and ResReady(ch) = '1' then
                     ResValid(ch)     <= '0';
                     O_v.ResCount(ch) := Obs_i.ResCount(ch) + 1;
+                    -- S2MM: the length of a packet for the default status packets
+                    if ch = S2mm_c then
+                        if ResSof = '1' then
+                            PktAcc_v := len(ResBytes(ch));
+                        else
+                            PktAcc_v := PktAcc_v + len(ResBytes(ch));
+                        end if;
+                        if ResEof(ch) = '1' then
+                            EofLens(Obs_i.EofCount mod LogDepth_c) <= PktAcc_v;
+                            O_v.EofCount                           := Obs_i.EofCount + 1;
+                        end if;
+                    end if;
 
                     for i in 0 to 6 loop
                         Q_v(i) := Q_v(i + 1);
@@ -359,6 +414,7 @@ begin
                         if ch = Mm2s_c then
                             O_v.Cmds(ch)(N_v).Sof := CmdSof;
                             O_v.Cmds(ch)(N_v).Eof := CmdEof;
+                            AppObs_i.Cmds(N_v)    <= CmdApp;
                         else
                             O_v.Cmds(ch)(N_v).Sof := '0';
                             O_v.Cmds(ch)(N_v).Eof := '0';
@@ -506,12 +562,32 @@ begin
                     O_v.Ws(N_v).Data := WData;
                     O_v.Ws(N_v).Strb := WStrb;
                     O_v.Ws(N_v).Last := WLast;
-                    -- The burst of a single-beat status write is the AW of the same number
+                    -- The address of the beat: its burst is the AW with the number of the bursts completed before
                     O_v.Ws(N_v).Addr := (others => '1');
-                    if N_v < O_v.AwCount then
-                        O_v.Ws(N_v).Addr := O_v.Aws(N_v).Addr;
+                    if WBurst_v < O_v.AwCount and WBurst_v < LogDepth_c then
+                        O_v.Ws(N_v).Addr := std_logic_vector(unsigned(O_v.Aws(WBurst_v).Addr) + 4 * WBeat_v);
                     end if;
                 end if;
+                if WLast = '1' then
+                    WBurst_v := WBurst_v + 1;
+                    WBeat_v  := 0;
+                else
+                    WBeat_v := WBeat_v + 1;
+                end if;
+            end if;
+
+            -- Status packets taken by the S2MM engine (phase c)
+            if StsValid = '1' and StsReady = '1' then
+                N_v          := Obs_i.StsCount;
+                O_v.StsCount := N_v + 1;
+                if N_v < LogDepth_c then
+                    AppObs_i.Sts(N_v) <= StsApp;
+                end if;
+            end if;
+            if Rst = '1' then
+                WBurst_v     := O_v.AwCount;
+                WBeat_v      := 0;
+                O_v.EofCount := O_v.StsCount;
             end if;
             if BValid = '1' and BReady = '1' then
                 N_v        := Obs_i.BCount;

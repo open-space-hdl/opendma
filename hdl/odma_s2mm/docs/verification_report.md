@@ -2,20 +2,18 @@
 
 ## 1. Test results
 
-Run on 2026-10-20 in the GHDL CI of the repository, GitHub Actions run 39467613918 on commit fee4598 (its
-`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7 and UVVM 2026.03.20:
+Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774039700 on commit c336368 (its
+`results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_s2mm_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.2.0 on commit ad726b1
-with Open Logic 4.7.0-ft.10 (sources and testbenches as in fee4598), with code coverage and in the optimised run without
-it, and all of them passed; the code coverage of the core is in `docs/coverage.md`.
-
-The test end changed after this run (`odmaTestEnd`, see the verification report of `odma_pkg`); the tests of this bench
-expect no alerts, so their results are unchanged.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of phases a and b in release 0.2.0
+(commit ad726b1, Open Logic 4.7.0-ft.10), with code coverage and in the optimised run without it, and all of them
+passed; the code coverage of the core is in `docs/coverage.md`. The tests of phase c run in QuestaSim with the release
+that contains them.
 
 | Testbench | Tests | Passed |
 | --- | --- | --- |
-| `odma_s2mm_tb` | 429 (28 test cases: 19 in all 19 configurations, TC-S2-07 and TC-S2-08 in the ten without the split, TC-S2-17 to TC-S2-19 and TC-S2-24 in the nine `s_` configurations, TC-S2-28 in seven, TC-S2-21 in four, TC-S2-25 in one) | 429 |
+| `odma_s2mm_tb` | 502 (32 test cases: 20 in all 21 configurations, TC-S2-17 to TC-S2-19 and TC-S2-24 in the eleven `s_` and `t_` configurations, TC-S2-07 and TC-S2-08 in the ten without the split, TC-S2-28 in seven, TC-S2-21 in four, TC-S2-30 to TC-S2-32 in the two `t_` configurations, TC-S2-25 in one) | 502 |
 
 ## 2. Summary
 
@@ -130,6 +128,9 @@ Findings:
 | A transfer accepted while S2-1 discarded the rest of an earlier packet did not end at the next halt: its halt exit waited until no packet was open, and the packet stays open in the discard until the stream peer sends the `TLast` of the rest, so `Stopped` (and `DMASR.Halted`) did not come while the peer stalled | The halt exit waits only for the descriptors of S2-1 still to come (`DescPend`), which the discard does not write, and withdraws the segment of the transfer that the split has not taken, so that it cannot be taken when the discard ends; `PacketOpen` is removed. TC-S2-11 halts such a transfer and restarts with the rest arriving while no command is pending |
 | A halt right after a full buffer was queued, with its write responses late, let the halted block flush the rest of its packet; a write error of that buffer arriving after the flush asked for a second flush, which waited for an end of packet that no longer came, so `Stopped` did not rise. The new step of TC-S2-23 reproduced it in the eight configurations with the split | `QCont` records whether the rest of the packet of the queued transfer is still to come and is cleared when a descriptor with its end is taken, by the next transfer or by a flush; the error asks for the flush only while it is set. TC-S2-23 halts right after the queuing and expects `Stopped` within 1000 clock cycles after the error result, and not before it |
 | After an error of a queued transfer that ended its packet, the next transfer went on with the next packet: when that packet ended before the halt, its result had the end of packet, and in Scatter/Gather Mode its interrupt followed the error interrupt, depending on the timing of the halt | Every error of the queued transfer stops the next transfer: no further write, its result after the halt without the end of packet, the start of packet as received (S2-RS-03, S2-RS-04, SGI-15). TC-S2-23 halts 600 clock cycles after the error result and expects the next result after the halt, without the end of packet |
+| The status buffer of four entries and the width converter hold six status packets: the converter keeps one in its output register and collects the next in its shift register; TC-S2-30 found the port ready for a fifth and a sixth status packet while the receiver took nothing | S2-SS-01 asks for at least four status packets, the architecture (section 9) gives six; TC-S2-30 checks six taken and the seventh waiting |
+| The count of the packets without a status packet went below 0 when the receiver took status packets of no packet at the port (TC-S2-29 sends status packets without data packets): the count wrapped, and the next rise of `Run` dropped 255 status packets | The count stops at 0 (architecture section 9); in the core every status packet that the engine takes belongs to a packet that started, so the limit does not act there |
+| The log of the status packets was a field of the observation record of the harness, which the harness assigns every clock cycle: an array of that size in the record made the simulations about 100 times slower | The log is a signal of its own, written once per status packet |
 | The step of TC-S2-23 that presents a command while a failed result waits checked that the result came first, not that the command was taken with `Cmd_Ready`: a channel that took the command without the handshake passed (a fault of section 5) | TC-S2-23 checks the handshake of that command |
 
 ## 3. Response codes
@@ -150,7 +151,8 @@ itself, without a write.
 | `StreamWidth_g` | 8 to 1024, powers of 2, at most `MemWidth_g` | all | 8, 1024 |
 | `BurstBeats_g` | 2 to 256, powers of 2 | 2, 4, 8, 16, 32, 256 | 2, 256 |
 | `BufferBeats_g` | at least 2 x `BurstBeats_g` x `MemWidth_g` / `StreamWidth_g` | four bursts | two bursts, four bursts |
-| `Split_g` | boolean | false, true (the `s_` configurations, every memory width) | false, true (in the core, Scatter/Gather Mode) |
+| `Split_g` | boolean | false, true (the `s_` and `t_` configurations, every memory width) | false, true (in the core, Scatter/Gather Mode) |
+| `Status_g` | boolean | false, true (the `t_` configurations) | false |
 
 ## 5. Checks of the testbench
 
@@ -218,6 +220,13 @@ at least one test case; the RTL of the repository passes all of them:
 | Short chunks in no configuration | TC-S2-24 |
 | Short chunks in every configuration | TC-S2-24 |
 | The size of the first chunk for every chunk of the buffer | TC-S2-06, TC-S2-24 |
+| Every output word of the width converter taken as the start of a status packet (no first flag) | TC-S2-29 |
+| The missing words of a short status packet not 0 | TC-S2-29 |
+| No status packet dropped when `Run` rises | TC-S2-31 |
+| The count of the packets without a status packet not cleared when `Run` rises | TC-S2-31 |
+| The starts of packets at the stream port not counted | TC-S2-31 |
+| Every beat at the stream port counted as the start of a packet | TC-S2-31 |
+| The status stream port ready during a drain | TC-S2-32 |
 | The plan of the buffer before (loaded at its last beat) | TC-S2-06, TC-S2-24 |
 | Low-latency write commands with every width | TC-S2-01, TC-S2-05, TC-S2-06, by the W-gap check, in the 13 configurations with a memory wider than the stream |
 | A descriptor taken while the stage of the feed jobs is full (its job is lost) | TC-S2-28 |

@@ -78,7 +78,23 @@ package odma_s2mm_tb_pkg is
     end record;
 
     type Results_a is array (0 to MaxResults_c - 1) of Result_r;
-    type Nat3_a is array (0 to 2) of natural;
+    type Nat4_a is array (0 to 3) of natural;
+
+    -- Status packets offered by the status output (phase c): APP0 in bits 31 to 0
+    constant MaxSts_c : positive := 64;
+
+    type Sts_a is array (0 to MaxSts_c - 1) of std_logic_vector(159 downto 0);
+
+    -- Receiver of the status output: Sts_Ready high in Percent of the clock cycles, low while Hold is '1'
+    -- With PerEof the receiver takes a status packet only while it has taken fewer than results with the end of packet
+    -- were returned, as the S2MM engine of odma_sg does (S2-SS-03)
+    type StsRxCfg_r is record
+        Percent : natural;
+        Hold    : std_logic;
+        PerEof  : boolean;
+    end record;
+
+    constant StsRxAlways_c : StsRxCfg_r := (Percent => 100, Hold => '0', PerEof => false);
 
     -- Observations of the harness; a cycle number is the count of rising clock edges before that cycle. The
     -- stream counters restart when StreamClear toggles.
@@ -103,8 +119,11 @@ package odma_s2mm_tb_pkg is
         AwFixAddr : natural; -- FIXED bursts at another address than FixedAddr of the harness
         AwCross   : natural; -- INCR bursts across a multiple of the burst size (B x MemWidth_g / 8 bytes)
         WGaps     : natural; -- Clock cycles between two data beats of a burst with WReady high and WValid low
-        EccSec    : Nat3_a;  -- Pulses per buffer
-        EccDed    : Nat3_a;
+        EccSec    : Nat4_a;  -- Pulses per buffer
+        EccDed    : Nat4_a;
+        StsCount  : natural; -- Status packets taken from the status output (not restarted)
+        EofCount  : natural; -- Results with the end of packet (not restarted)
+        StsErr    : natural; -- Status stream TReady or status output valid without Status_g
     end record;
 
 end package;

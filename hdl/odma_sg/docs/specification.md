@@ -98,7 +98,7 @@ requirements of `odma_registers` (its specification, section "Requirements of ph
 | --- | --- | --- |
 | SG-ER-04 | The engine error flag of SG-ER-02 shall be `SGSlvErr` for SLVERR and for EXOKAY (interpretation I14) and `SGDecErr` for DECERR. | `*_DMASR.SGSlvErr`, `*_DMASR.SGDecErr` |
 
-### 3.9 Requirements of phase c
+### 3.9 User application fields and receive length (phase c)
 
 | ID | Requirement | PG021 items |
 | --- | --- | --- |

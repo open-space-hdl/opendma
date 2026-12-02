@@ -39,7 +39,7 @@ DMA configuration. Technology readiness level 3 for Direct Register Mode, Scatte
 - The full GHDL regression of 1324 tests (CI) and the full QuestaSim regression with code coverage on 36e4e22
   (3 h 6 min) pass. Code coverage (merged over all tests): statements 1304 of 1305, branches 729 of 731, conditions 350
   of 371, expressions 171 of 191; every remaining miss is justified in `docs/coverage.md`. The tests of phases a and b
-  also run with the functions of phase c; the mutation checks of phase c fail a test for 40 of 41 faults (one is
+  also run with the functions of phase c; the mutation checks of phase c fail a test for 43 of 44 faults (one is
   equivalent).
 
 ## [0.2.2] - 2026-12-02

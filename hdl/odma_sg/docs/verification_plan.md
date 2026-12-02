@@ -45,7 +45,8 @@ The configurations simulate the boundaries of both numeric generics (`AddrWidth_
 26) and every combination of the channel generics that the core allows. Every test runs in every configuration
 that has the channels it needs; a test of one channel runs for each included channel.
 
-Clock 100 MHz. Simulators: GHDL; QuestaSim with and without code coverage in the batch of phase b.
+Clock 100 MHz. Simulators: GHDL; QuestaSim on the head of every release branch: the full regression once, with code
+coverage when the sources changed since the last QuestaSim run.
 
 ## 3. Test cases
 

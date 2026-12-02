@@ -2,14 +2,13 @@
 
 ## 1. Test results
 
-Run on 2026-12-01 in the GHDL CI of the repository, GitHub Actions run 46774039700 on commit c336368 (its
+Run on 2026-12-02 in the GHDL CI of the repository, GitHub Actions run 46854081557 on commit b83c054 (its
 `results.xml`), with GHDL 6.0.0 (mcode), VUnit 5.0.0.dev7, UVVM 2026.03.20 and Open Logic 4.8.0-ft.2:
 `python run.py -p 4 --xunit-xml results.xml`, the tests of `odma_s2mm_tb`.
 
-QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of phases a and b in release 0.2.0
-(commit ad726b1, Open Logic 4.7.0-ft.10), with code coverage and in the optimised run without it, and all of them
-passed; the code coverage of the core is in `docs/coverage.md`. The tests of phase c run in QuestaSim with the release
-that contains them.
+QuestaSim (Questa Pro Microchip Edition 2024.3, time resolution 1 fs) ran the tests of release 0.3.0 on commit 36e4e22
+with Open Logic 4.8.0-ft.2, with code coverage, and all of them passed; the code coverage of the core is in
+`docs/coverage.md`.
 
 | Testbench | Tests | Passed |
 | --- | --- | --- |

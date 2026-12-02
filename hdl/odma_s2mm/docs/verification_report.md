@@ -131,6 +131,7 @@ Findings:
 | The status buffer of four entries and the width converter hold six status packets: the converter keeps one in its output register and collects the next in its shift register; TC-S2-30 found the port ready for a fifth and a sixth status packet while the receiver took nothing | S2-SS-01 asks for at least four status packets, the architecture (section 9) gives six; TC-S2-30 checks six taken and the seventh waiting |
 | The count of the packets without a status packet went below 0 when the receiver took status packets of no packet at the port (TC-S2-29 sends status packets without data packets): the count wrapped, and the next rise of `Run` dropped 255 status packets | The count stops at 0 (architecture section 9); in the core every status packet that the engine takes belongs to a packet that started, so the limit does not act there |
 | The log of the status packets was a field of the observation record of the harness, which the harness assigns every clock cycle: an array of that size in the record made the simulations about 100 times slower | The log is a signal of its own, written once per status packet |
+| The code coverage of release 0.3.0 showed two combinations of the status buffer that no test reached: a double error in an entry that waits at the buffer output (so a DED event without the handshake qualification passed), and the words after the sixth of a long status packet while the buffer is full | TC-S2-13 lets a single and a double error wait at the output while the receiver takes nothing and expects one event when the entry is taken; TC-S2-30 sends a packet of eight words that takes the last entry and expects its last two words dropped while the buffer is full |
 | The step of TC-S2-23 that presents a command while a failed result waits checked that the result came first, not that the command was taken with `Cmd_Ready`: a channel that took the command without the handshake passed (a fault of section 5) | TC-S2-23 checks the handshake of that command |
 
 ## 3. Response codes
@@ -227,6 +228,9 @@ at least one test case; the RTL of the repository passes all of them:
 | The starts of packets at the stream port not counted | TC-S2-31 |
 | Every beat at the stream port counted as the start of a packet | TC-S2-31 |
 | The status stream port ready during a drain | TC-S2-32 |
+| The DED event of the status buffer without the handshake | TC-S2-13 |
+| The SEC event of the status buffer without the handshake | TC-S2-13 |
+| The words after the sixth of a long status packet wait for space in the status buffer | TC-S2-30 |
 | The plan of the buffer before (loaded at its last beat) | TC-S2-06, TC-S2-24 |
 | Low-latency write commands with every width | TC-S2-01, TC-S2-05, TC-S2-06, by the W-gap check, in the 13 configurations with a memory wider than the stream |
 | A descriptor taken while the stage of the feed jobs is full (its job is lost) | TC-S2-28 |

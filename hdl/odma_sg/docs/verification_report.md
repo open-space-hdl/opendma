@@ -54,8 +54,8 @@ Findings:
 | `IncludeMm2s_g`, `IncludeS2mm_g` | boolean (at least one true in the core) | both true, MM2S only, S2MM only | both true, MM2S only, S2MM only |
 | `AddrWidth_g` | 32 to 64 | 32, 40, 48, 64 | 32, 48, 64 |
 | `LengthWidth_g` | 8 to 26 | 8, 14, 16, 20, 26 | 8, 14, 26 |
-| `App_g` | boolean | false, true (the four `app` configurations) | false |
-| `UseRxLength_g` | boolean | false, true (`app_rx_aw64`, `app_rx_lw8`, `app_rx_s2mm`) | false |
+| `App_g` | boolean | false, true (the four `app` configurations) | false, true (in the core with `StsCntrlStrm_g`) |
+| `UseRxLength_g` | boolean | false, true (`app_rx_aw64`, `app_rx_lw8`, `app_rx_s2mm`) | false, true (in the core with `UseRxLength_g`) |
 
 ## 4. Checks of the testbench
 
